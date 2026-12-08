@@ -1,0 +1,136 @@
+import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import type { Composed, Entry } from "@/lib/compose";
+import type { Paper, Template } from "@/lib/types";
+
+let registered = false;
+function registerFonts() {
+  if (registered) return;
+  registered = true;
+  const origin = window.location.origin;
+  const f = (name: string) => `${origin}/fonts/${name}.woff`;
+  Font.register({
+    family: "Resume Serif",
+    fonts: [
+      { src: f("source-serif-4-latin-400-normal"), fontWeight: 400 },
+      { src: f("source-serif-4-latin-400-italic"), fontWeight: 400, fontStyle: "italic" },
+      { src: f("source-serif-4-latin-600-normal"), fontWeight: 600 },
+      { src: f("source-serif-4-latin-700-normal"), fontWeight: 700 },
+    ],
+  });
+  Font.register({
+    family: "Resume Sans",
+    fonts: [
+      { src: f("ibm-plex-sans-latin-400-normal"), fontWeight: 400 },
+      { src: f("ibm-plex-sans-latin-400-italic"), fontWeight: 400, fontStyle: "italic" },
+      { src: f("ibm-plex-sans-latin-600-normal"), fontWeight: 600 },
+      { src: f("ibm-plex-sans-latin-700-normal"), fontWeight: 700 },
+    ],
+  });
+  // Resumes shouldn't hyphenate words across lines.
+  Font.registerHyphenationCallback((word) => [word]);
+}
+
+/** Mirrors the `.sheet` styles in globals.css. Keep the two in step. */
+function styles(template: Template) {
+  const compact = template === "compact";
+  const modern = template === "modern";
+  const body = compact ? 8.75 : 9.75;
+  const gap = compact ? 8 : 11;
+  const ink = "#1d1d1f";
+  const soft = "#3b3b40";
+  const accent = modern ? "#23306e" : ink;
+  return StyleSheet.create({
+    page: {
+      paddingVertical: compact ? 34 : 42,
+      paddingHorizontal: compact ? 38 : 46,
+      fontFamily: template === "classic" ? "Resume Serif" : "Resume Sans",
+      fontSize: body,
+      lineHeight: compact ? 1.32 : 1.36,
+      color: ink,
+      // Ligatures (fi, fl) break copy-paste and ATS text extraction: "fixed" comes out as "fxed".
+      fontFeatureSettings: { liga: false, clig: false },
+    },
+    header: { alignItems: template === "classic" ? "center" : "flex-start" },
+    name: {
+      fontSize: compact ? 17 : modern ? 22 : 21,
+      fontWeight: modern || compact ? 700 : 600,
+      lineHeight: 1.1,
+    },
+    headline: { fontSize: body * 1.1, marginTop: 2, color: soft },
+    contact: { marginTop: 4, color: soft, fontSize: body * 0.95 },
+    summary: { marginTop: gap },
+    section: { marginTop: gap },
+    h2: {
+      fontSize: body * (modern ? 1.15 : 1.08),
+      fontWeight: 700,
+      letterSpacing: modern ? 0 : 0.6,
+      color: accent,
+      paddingBottom: 2,
+      borderBottomWidth: compact ? 0.5 : 0.75,
+      borderBottomColor: accent,
+      marginBottom: 4,
+    },
+    entry: { marginBottom: 5 },
+    row: { flexDirection: "row", justifyContent: "space-between" },
+    rowLeft: { flex: 1, paddingRight: 12 },
+    bold: { fontWeight: 700 },
+    sub: { fontStyle: "italic", color: soft },
+    bulletRow: { flexDirection: "row", paddingLeft: 3 },
+    dot: { width: 9, fontSize: body * 0.85 },
+    bulletText: { flex: 1 },
+  });
+}
+
+export function ResumePdf({ doc, template, paper }: { doc: Composed; template: Template; paper: Paper }) {
+  registerFonts();
+  const s = styles(template);
+  const upper = template !== "modern";
+  return (
+    <Document title={`${doc.name} resume`} author={doc.name} creator="Longlist" producer="Longlist">
+      <Page size={paper === "a4" ? "A4" : "LETTER"} style={s.page}>
+        <View style={s.header}>
+          <Text style={s.name}>{doc.name}</Text>
+          {doc.headline ? <Text style={s.headline}>{doc.headline}</Text> : null}
+          {doc.contact.length > 0 && <Text style={s.contact}>{doc.contact.join("  |  ")}</Text>}
+        </View>
+        {doc.summary ? <Text style={s.summary}>{doc.summary}</Text> : null}
+        {doc.sections.map((sec) => (
+          <View key={sec.key} style={s.section}>
+            <Text style={s.h2} minPresenceAhead={36}>
+              {upper ? sec.title.toUpperCase() : sec.title}
+            </Text>
+            {sec.type === "skills"
+              ? sec.groups.map((g) => (
+                  <Text key={g.group}>
+                    <Text style={s.bold}>{g.group}: </Text>
+                    {g.names.join(", ")}
+                  </Text>
+                ))
+              : sec.entries.map((e) => <PdfEntry key={e.id} e={e} s={s} />)}
+          </View>
+        ))}
+      </Page>
+    </Document>
+  );
+}
+
+function PdfEntry({ e, s }: { e: Entry; s: ReturnType<typeof styles> }) {
+  return (
+    <View style={s.entry}>
+      <View style={s.row} wrap={false} minPresenceAhead={24}>
+        <Text style={s.rowLeft}>
+          <Text style={s.bold}>{e.primary}</Text>
+          {e.secondary ? `, ${e.secondary}` : ""}
+        </Text>
+        {e.date ? <Text>{e.date}</Text> : null}
+      </View>
+      {e.meta ? <Text style={s.sub}>{e.meta}</Text> : null}
+      {e.bullets.map((b, i) => (
+        <View key={i} style={s.bulletRow} wrap={false}>
+          <Text style={s.dot}>•</Text>
+          <Text style={s.bulletText}>{b}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}

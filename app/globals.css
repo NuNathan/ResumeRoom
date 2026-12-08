@@ -1,26 +1,453 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* ------------------------------------------------------------------
+   Tokens
+   Desk grey + ballpoint ink. The highlighter is the only loud colour,
+   and it only ever means one thing: "this goes on the resume".
+------------------------------------------------------------------ */
+@theme {
+  --color-desk: #e9ecf0;
+  --color-desk-2: #dfe3e9;
+  --color-sheet: #ffffff;
+  --color-ink: #1a2147;
+  --color-ink-2: #4f5674;
+  --color-ink-3: #7c829c;
+  --color-rule: #d5dae2;
+  --color-rule-strong: #b7bfcc;
+  --color-pen: #2b44d6;
+  --color-pen-dark: #1f33a8;
+  --color-pen-wash: #e6eafc;
+  --color-hl: #ffe14a;
+  --color-hl-ai: #ff9bc4;
+  --color-red: #c8322b;
+  --color-red-wash: #fbe9e7;
+
+  --font-sans: var(--font-mona), ui-sans-serif, system-ui, sans-serif;
+  --font-resume-serif: "Resume Serif", Georgia, serif;
+  --font-resume-sans: "Resume Sans", Arial, sans-serif;
+
+  /* Type scale after Bringhurst: 12 14 16 18 21 24 36 48 72 */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.3rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.55rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.6rem;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.9rem;
+  --text-4xl: 2.25rem;
+  --text-4xl--line-height: 2.4rem;
+  --text-5xl: 3rem;
+  --text-5xl--line-height: 3.1rem;
+  --text-7xl: 4.5rem;
+  --text-7xl--line-height: 4.4rem;
+
+  --radius-paper: 2px;
+  --radius-control: 6px;
+  --radius-panel: 12px;
+
+  --shadow-paper: 0 1px 1px rgb(26 33 71 / 0.06), 0 6px 20px -6px rgb(26 33 71 / 0.18);
+  --shadow-float: 0 2px 4px rgb(26 33 71 / 0.06), 0 18px 48px -12px rgb(26 33 71 / 0.32);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@font-face {
+  font-family: "Resume Serif";
+  src: url("/fonts/source-serif-4-latin-400-normal.woff") format("woff");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Serif";
+  src: url("/fonts/source-serif-4-latin-400-italic.woff") format("woff");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Serif";
+  src: url("/fonts/source-serif-4-latin-600-normal.woff") format("woff");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Serif";
+  src: url("/fonts/source-serif-4-latin-700-normal.woff") format("woff");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Sans";
+  src: url("/fonts/ibm-plex-sans-latin-400-normal.woff") format("woff");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Sans";
+  src: url("/fonts/ibm-plex-sans-latin-400-italic.woff") format("woff");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Sans";
+  src: url("/fonts/ibm-plex-sans-latin-600-normal.woff") format("woff");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Resume Sans";
+  src: url("/fonts/ibm-plex-sans-latin-700-normal.woff") format("woff");
+  font-weight: 700;
+  font-display: swap;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* ------------------------------------------------------------------
+   Base
+------------------------------------------------------------------ */
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--color-desk);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    font-feature-settings: "ss01";
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: var(--color-hl);
+    color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-pen);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Custom classes live in the components layer so Tailwind utilities can override them. */
+@layer components {
+/* Wide display type: Mona Sans stretched out. Titles only. */
+.display {
+  font-variation-settings: "wdth" 125;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.display-semi {
+  font-variation-settings: "wdth" 112;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------
+   The highlighter. A marker stroke drawn behind text when an item is
+   on the resume. Yellow = you picked it. Pink = AI picked it.
+------------------------------------------------------------------ */
+.hl {
+  --hl-stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 24' preserveAspectRatio='none'%3E%3Cpath d='M3 6.5C40 4.2 92 5.4 140 3.6c22-.8 40-.6 57 .4l.8 13.6c-30 1.8-78 2.6-120 2.3C50 19.8 24 20.4 2 21.2z' fill='%23FFE14A' fill-opacity='.92'/%3E%3C/svg%3E");
+  background-image: var(--hl-stroke);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 88%;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 0 0.22em;
+  margin: 0 -0.22em;
+  transition: background-size 320ms cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.hl[data-on="true"] {
+  background-size: 100% 88%;
+}
+.hl[data-by="ai"] {
+  --hl-stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 24' preserveAspectRatio='none'%3E%3Cpath d='M2 5C46 3.4 96 5.8 146 4c20-.7 36-.2 52 .8l-.6 13.8c-34 1.4-80 2.2-124 1.8C48 20.2 22 20.8 3 21.4z' fill='%23FF9BC4' fill-opacity='.9'/%3E%3C/svg%3E");
+}
+
+.swatch {
+  display: inline-block;
+  width: 1.5em;
+  height: 0.7em;
+  border-radius: 1px 3px 2px 4px;
+  background: var(--color-hl);
+  transform: skewX(-8deg);
+}
+.swatch[data-by="ai"] {
+  background: var(--color-hl-ai);
+}
+
+/* ------------------------------------------------------------------
+   Native dialogs and sheets (side panels)
+------------------------------------------------------------------ */
+dialog.modal {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-float);
+  width: min(100% - 2rem, var(--modal-w, 36rem));
+  max-height: min(100dvh - 2rem, 52rem);
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    overlay 220ms allow-discrete,
+    display 220ms allow-discrete;
+}
+dialog.modal:not([open]) {
+  opacity: 0;
+  transform: translateY(8px) scale(0.985);
+}
+@starting-style {
+  dialog.modal[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+dialog.modal::backdrop {
+  background: rgb(26 33 71 / 0.38);
+  transition:
+    background 220ms ease,
+    overlay 220ms allow-discrete,
+    display 220ms allow-discrete;
+}
+@starting-style {
+  dialog.modal[open]::backdrop {
+    background: rgb(26 33 71 / 0);
+  }
+}
+
+dialog.drawer {
+  margin: 0 0 0 auto;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(100%, var(--modal-w, 40rem));
+  border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+  transform: none;
+}
+dialog.drawer:not([open]) {
+  transform: translateX(24px);
+}
+@starting-style {
+  dialog.drawer[open] {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Form controls
+------------------------------------------------------------------ */
+.field {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-rule-strong);
+  background: var(--color-sheet);
+  border-radius: var(--radius-control);
+  padding: 0.55rem 0.75rem;
+  font-size: var(--text-base);
+  line-height: 1.4;
+  transition:
+    border-color 120ms,
+    box-shadow 120ms;
+}
+.field::placeholder {
+  color: var(--color-ink-3);
+}
+.field:hover {
+  border-color: var(--color-ink-3);
+}
+.field:focus-visible {
+  outline: none;
+  border-color: var(--color-pen);
+  box-shadow: 0 0 0 3px var(--color-pen-wash);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--color-red);
+}
+textarea.field {
+  resize: vertical;
+  min-height: 5rem;
+}
+
+/* ------------------------------------------------------------------
+   The resume sheet. Sized in points so it matches the PDF.
+------------------------------------------------------------------ */
+.sheet {
+  --sheet-w: 612pt;
+  --sheet-h: 792pt;
+  --pad-x: 46pt;
+  --pad-y: 42pt;
+  --body: 9.75pt;
+  --lead: 1.36;
+  --gap: 11pt;
+  width: var(--sheet-w);
+  min-height: var(--sheet-h);
+  padding: var(--pad-y) var(--pad-x);
+  background: #fff;
+  color: #1d1d1f;
+  font-size: var(--body);
+  line-height: var(--lead);
+  font-family: var(--font-resume-serif);
+  text-rendering: geometricPrecision;
+}
+.sheet[data-paper="a4"] {
+  --sheet-w: 595.28pt;
+  --sheet-h: 841.89pt;
+}
+.sheet[data-template="modern"],
+.sheet[data-template="compact"] {
+  font-family: var(--font-resume-sans);
+}
+.sheet[data-template="compact"] {
+  --body: 8.75pt;
+  --pad-x: 38pt;
+  --pad-y: 34pt;
+  --gap: 8pt;
+  --lead: 1.32;
+}
+.sheet h1 {
+  font-size: 21pt;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.sheet[data-template="classic"] header {
+  text-align: center;
+}
+.sheet[data-template="modern"] h1 {
+  font-size: 22pt;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.sheet[data-template="compact"] h1 {
+  font-size: 17pt;
+  font-weight: 700;
+}
+.sheet .s-headline {
+  font-size: 1.1em;
+  margin-top: 2pt;
+  color: #3b3b40;
+}
+.sheet .s-contact {
+  margin-top: 4pt;
+  color: #3b3b40;
+  font-size: 0.95em;
+}
+.sheet .s-contact span {
+  white-space: nowrap;
+}
+.sheet .s-contact .s-sep {
+  white-space: pre-wrap;
+  color: #9a9aa0;
+}
+.sheet .s-summary {
+  margin-top: var(--gap);
+}
+.sheet section {
+  margin-top: var(--gap);
+}
+.sheet h2 {
+  font-size: 1.08em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase; /* conventional for resumes; ATS parsers expect it */
+  padding-bottom: 2pt;
+  border-bottom: 0.75pt solid #1d1d1f;
+  margin-bottom: 4pt;
+}
+.sheet[data-template="modern"] h2 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 1.15em;
+  color: #23306e;
+  border-bottom-color: #23306e;
+}
+.sheet[data-template="compact"] h2 {
+  border-bottom-width: 0.5pt;
+}
+.sheet .s-entry + .s-entry {
+  margin-top: 5pt;
+}
+.sheet .s-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12pt;
+  align-items: baseline;
+}
+.sheet .s-primary {
+  font-weight: 700;
+}
+.sheet .s-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sheet .s-sub {
+  font-style: italic;
+  color: #3b3b40;
+}
+.sheet ul {
+  margin-top: 1.5pt;
+  padding-left: 11pt;
+  list-style: disc;
+}
+.sheet li {
+  padding-left: 1pt;
+}
+.sheet li::marker {
+  font-size: 0.85em;
+}
+.sheet .s-skills div + div {
+  margin-top: 1pt;
+}
+.sheet .s-skills b {
+  font-weight: 700;
+}
+}
+
+/* ------------------------------------------------------------------
+   Motion preferences
+------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
