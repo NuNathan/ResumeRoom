@@ -390,25 +390,14 @@ function sampleResumes(items: Item[]): Resume[] {
   ];
 }
 
-export function sampleState(session: AppState["session"]): AppState {
+/** The sample library the server loads for "Load sample library". Ids here are placeholders. */
+export function sampleState(): Omit<AppState, "account"> {
   const items = sampleItems();
   return {
-    version: 1,
-    session,
     profile: { ...SAMPLE_PROFILE, addresses: SAMPLE_PROFILE.addresses.map((a) => ({ ...a })) },
     items,
     resumes: sampleResumes(items),
     defaultResumeId: "r_general",
-  };
-}
-
-export function emptyState(session: NonNullable<AppState["session"]>): AppState {
-  return {
-    version: 1,
-    session,
-    profile: { name: session.name, headline: "", email: session.email, phone: "", addresses: [] },
-    items: [],
-    resumes: [],
   };
 }
 

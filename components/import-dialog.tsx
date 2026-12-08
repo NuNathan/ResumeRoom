@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, FileUp, LoaderCircle } from "lucide-react";
 import { KINDS, LIBRARY_ORDER, itemTitle } from "@/lib/kinds";
-import { addItems } from "@/lib/store";
+import { addItems, errorMessage } from "@/lib/store";
 import { extractedFromUpload } from "@/lib/seed";
 import { formatRange, plural, uid } from "@/lib/format";
 import type { Item } from "@/lib/types";
@@ -213,9 +213,12 @@ function ImportFlow({ existing, onDone }: { existing: Item[]; onDone: () => void
     const items = found
       .filter((f) => keep.has(f.item.id))
       .map(({ item }) => ({ ...item, id: uid("i"), createdAt: Date.now() }) as Item);
-    addItems(items);
-    toast(`Added ${plural(items.length, "item")} to your library`);
-    onDone();
+    addItems(items)
+      .then(() => {
+        toast(`Added ${plural(items.length, "item")} to your library`);
+        onDone();
+      })
+      .catch((e) => toast(errorMessage(e, "Couldn't add them. Check your connection and try again.")));
   }
 
   const dupes = found.filter((f) => f.dupe).length;

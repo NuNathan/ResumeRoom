@@ -3,9 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { baselinePicks, copyPicks } from "@/lib/pick";
-import { createResume } from "@/lib/store";
+import { createResume, errorMessage } from "@/lib/store";
 import { useApp } from "./app-shell";
-import { Dialog, Field, cx } from "./ui";
+import { Dialog, Field, cx, toast } from "./ui";
 
 export function NewResumeDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
@@ -29,8 +29,10 @@ function NewResumeForm() {
   const [company, setCompany] = useState("");
   const [posting, setPosting] = useState("");
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
 
-  function go(mode: "ai" | "manual" | "blank") {
+  async function go(mode: "ai" | "manual" | "blank") {
+    if (busy) return;
     if (!role.trim()) return setError("Add the job title you're applying for.");
     const start =
       mode !== "manual"
@@ -38,12 +40,18 @@ function NewResumeForm() {
         : base
           ? { picks: copyPicks(items, base.picks), template: base.template, paper: base.paper, addressId: base.addressId }
           : { picks: baselinePicks(items) };
-    const r = createResume({
-      title: company.trim() ? `${company.trim()}, ${role.trim()}` : role.trim(),
-      target: { role: role.trim(), company: company.trim(), posting },
-      ...start,
-    });
-    router.push(mode === "ai" ? `/resumes/${r.id}?pick=ai` : `/resumes/${r.id}`);
+    setBusy(true);
+    try {
+      const id = await createResume({
+        title: company.trim() ? `${company.trim()}, ${role.trim()}` : role.trim(),
+        target: { role: role.trim(), company: company.trim(), posting },
+        ...start,
+      });
+      router.push(mode === "ai" ? `/resumes/${id}?pick=ai` : `/resumes/${id}`);
+    } catch (e) {
+      toast(errorMessage(e, "Couldn't create the resume. Check your connection and try again."));
+      setBusy(false);
+    }
   }
 
   return (

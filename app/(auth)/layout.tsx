@@ -12,7 +12,6 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
         <main className="flex flex-1 flex-col justify-center py-12">
           <div className="w-full max-w-[24rem]">{children}</div>
         </main>
-        <p className="text-xs text-ink-3">Demo build. Any email and password will sign you in.</p>
       </div>
       <AuthDemo />
     </div>

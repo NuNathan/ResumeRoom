@@ -1,18 +1,25 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { clearLibrary, loadSampleData, restore, signOut, snapshot } from "@/lib/store";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/email-password";
+import { clearLibrary, errorMessage, loadSampleData } from "@/lib/store";
 import { plural } from "@/lib/format";
-import { useApp } from "./app-shell";
+import { useApp, useSignOut } from "./app-shell";
 import { Button, ConfirmDialog, Field, toast } from "./ui";
 
 export function Account() {
   const state = useApp();
-  const router = useRouter();
-  const [pw, setPw] = useState({ current: "", next: "" });
-  const [pwError, setPwError] = useState<string>();
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const signOut = useSignOut();
+  const [confirm, setConfirm] = useState<"delete" | "sample" | null>(null);
+  const empty = state.items.length === 0 && state.resumes.length === 0;
+  const google = state.account.signUpMethod === "google";
+
+  const loadSample = () =>
+    loadSampleData()
+      .then(() => toast("Loaded the sample library"))
+      .catch((e) => toast(errorMessage(e, "Couldn't load the sample library. Try again.")));
 
   return (
     <div className="mx-auto max-w-3xl px-4 pt-8 pb-24 sm:px-6 lg:pt-12">
@@ -24,51 +31,11 @@ export function Account() {
         </h2>
         <dl className="mt-4 grid gap-1 text-sm sm:grid-cols-[8rem_1fr]">
           <dt className="text-ink-2">Name</dt>
-          <dd className="font-medium">{state.session?.name || state.profile.name}</dd>
-          <dt className="text-ink-2">Email</dt>
-          <dd className="font-medium">{state.session?.email || state.profile.email || "Not set"}</dd>
+          <dd className="font-medium">{state.profile.name || "Not set"}</dd>
+          <dt className="text-ink-2">{google ? "Signs in with" : "Email"}</dt>
+          <dd className="font-medium">{google ? "Google" : state.account.email || "Not set"}</dd>
         </dl>
-        <form
-          noValidate
-          className="mt-6 grid gap-4 border-t border-rule pt-6 sm:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!pw.current) return setPwError("Enter your current password.");
-            if (pw.next.length < 8) return setPwError("Use at least 8 characters for the new password.");
-            setPwError(undefined);
-            setPw({ current: "", next: "" });
-            toast("Changed your password");
-          }}
-        >
-          <Field label="Current password">
-            {(p) => (
-              <input
-                {...p}
-                type="password"
-                autoComplete="current-password"
-                className="field"
-                value={pw.current}
-                onChange={(e) => setPw((s) => ({ ...s, current: e.target.value }))}
-              />
-            )}
-          </Field>
-          <Field label="New password" hint="At least 8 characters.">
-            {(p) => (
-              <input
-                {...p}
-                type="password"
-                autoComplete="new-password"
-                className="field"
-                value={pw.next}
-                onChange={(e) => setPw((s) => ({ ...s, next: e.target.value }))}
-              />
-            )}
-          </Field>
-          {pwError && <p className="text-sm text-red sm:col-span-2">{pwError}</p>}
-          <div className="sm:col-span-2">
-            <Button type="submit">Change password</Button>
-          </div>
-        </form>
+        {!google && <ChangePassword />}
       </section>
 
       <section aria-labelledby="data-h" className="mt-6 rounded-paper bg-sheet p-6 shadow-paper sm:p-8">
@@ -76,54 +43,146 @@ export function Account() {
           Your data
         </h2>
         <p className="mt-2 text-sm text-ink-2">
-          {plural(state.items.length, "item")} in your library and {plural(state.resumes.length, "resume")}. In this demo
-          everything is saved in this browser only.
+          {plural(state.items.length, "item")} in your library and {plural(state.resumes.length, "resume")}, saved to your
+          account.
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
-          <Button
-            onClick={() => {
-              const before = snapshot();
-              loadSampleData();
-              toast("Loaded the sample library", { label: "Undo", run: () => restore(before) });
-            }}
-          >
-            Replace with sample library
+          <Button onClick={() => (empty ? loadSample() : setConfirm("sample"))}>
+            {empty ? "Load the sample library" : "Replace with sample library"}
           </Button>
-          <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+          <Button variant="danger" disabled={empty} onClick={() => setConfirm("delete")}>
             Delete library and resumes
           </Button>
         </div>
       </section>
 
       <ConfirmDialog
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
+        open={confirm === "delete"}
+        onClose={() => setConfirm(null)}
         title="Delete your library and resumes?"
         confirmLabel="Delete everything"
         danger
-        onConfirm={() => {
-          const before = snapshot();
-          clearLibrary();
-          toast("Deleted your library and resumes", { label: "Undo", run: () => restore(before) });
-        }}
+        onConfirm={() =>
+          clearLibrary()
+            .then(() => toast("Deleted your library and resumes"))
+            .catch((e) => toast(errorMessage(e, "Couldn't delete them. Try again.")))
+        }
       >
         <p>
           This deletes all {plural(state.items.length, "item")} in your library and all{" "}
-          {plural(state.resumes.length, "resume")}. Your account and contact details stay.
+          {plural(state.resumes.length, "resume")}. It can&apos;t be undone. Your account and contact details stay.
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirm === "sample"}
+        onClose={() => setConfirm(null)}
+        title="Replace everything with the sample library?"
+        confirmLabel="Replace with sample"
+        danger
+        onConfirm={loadSample}
+      >
+        <p>
+          This deletes all {plural(state.items.length, "item")} in your library and all{" "}
+          {plural(state.resumes.length, "resume")}, then loads the sample ones. It can&apos;t be undone. Your name and
+          contact details stay.
         </p>
       </ConfirmDialog>
 
       <div className="mt-8">
         <Button
           variant="ghost"
-          onClick={() => {
-            signOut();
-            router.push("/sign-in");
-          }}
+          onClick={() => signOut().catch(() => toast("Couldn't sign out. Check your connection and try again."))}
         >
           Sign out
         </Button>
       </div>
     </div>
+  );
+}
+
+function ChangePassword() {
+  const changePassword = useMutation(api.auth.changePassword);
+  const [pw, setPw] = useState({ current: "", next: "" });
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pw.current) return setError("Enter your current password.");
+    if (pw.next.length < DEFAULT_MIN_PASSWORD_LENGTH)
+      return setError(`Use at least ${DEFAULT_MIN_PASSWORD_LENGTH} characters for the new password.`);
+    setBusy(true);
+    try {
+      const result = await changePassword({ currentPassword: pw.current, newPassword: pw.next, signOutOtherSessions: true });
+      if (result.success) {
+        setError(undefined);
+        setPw({ current: "", next: "" });
+        toast("Changed your password. Other devices were signed out.");
+        return;
+      }
+      const u = result.userError;
+      switch (u.error) {
+        case "INVALID_CREDENTIALS":
+          return setError("Your current password isn't right.");
+        case "RATE_LIMITED":
+          return setError(`Too many tries. Wait ${Math.ceil(u.retryAfterMs / 60000)} min and try again.`);
+        case "NOT_LOGGED_IN":
+          return setError("You've been signed out. Sign in again to change your password.");
+        case "PASSWORD_TOO_SHORT":
+          return setError(`Use at least ${u.minimumLength} characters for the new password.`);
+        case "PASSWORD_TOO_LONG":
+          return setError(`Use at most ${u.maximumLength} characters for the new password.`);
+        case "PASSWORD_HAS_SURROUNDING_WHITESPACE":
+          return setError("The new password can't start or end with a space.");
+        case "PASSWORD_TOO_COMMON":
+          return setError("That password is too common. Pick something harder to guess.");
+        default:
+          u satisfies never;
+      }
+    } catch {
+      setError("Couldn't change your password. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form noValidate className="mt-6 grid gap-4 border-t border-rule pt-6 sm:grid-cols-2" onSubmit={submit}>
+      <Field label="Current password">
+        {(p) => (
+          <input
+            {...p}
+            type="password"
+            autoComplete="current-password"
+            className="field"
+            value={pw.current}
+            onChange={(e) => setPw((s) => ({ ...s, current: e.target.value }))}
+          />
+        )}
+      </Field>
+      <Field label="New password" hint={`At least ${DEFAULT_MIN_PASSWORD_LENGTH} characters.`}>
+        {(p) => (
+          <input
+            {...p}
+            type="password"
+            autoComplete="new-password"
+            className="field"
+            value={pw.next}
+            onChange={(e) => setPw((s) => ({ ...s, next: e.target.value }))}
+          />
+        )}
+      </Field>
+      {error && (
+        <p role="alert" className="text-sm text-red sm:col-span-2">
+          {error}
+        </p>
+      )}
+      <div className="sm:col-span-2">
+        <Button type="submit" disabled={busy}>
+          {busy ? "Changing…" : "Change password"}
+        </Button>
+      </div>
+    </form>
   );
 }

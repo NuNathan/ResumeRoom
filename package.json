@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@convex-dev/auth": "^2.1.0",
+    "@convex-dev/resend": "^0.2.10",
     "@react-pdf/renderer": "^4.9.2",
     "convex": "^1.51.1",
     "lucide-react": "^1.89.0",

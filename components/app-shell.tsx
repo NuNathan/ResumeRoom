@@ -2,14 +2,29 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, type ReactNode } from "react";
-import { BookOpen, FileText, LogOut, RotateCcw, Settings } from "lucide-react";
-import { loadSampleData, signOut, useAppState, useLibrary } from "@/lib/store";
-import type { AppState } from "@/lib/types";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { BookOpen, FileText, LogOut, Settings } from "lucide-react";
+import { useConvex, useConvexAuth, useQuery } from "convex/react";
+import { useAuthActions } from "@convex-dev/auth/react";
+import { api } from "@/convex/_generated/api";
+import { AppContext, ensureProfile, registerClient, useApp, type AppData } from "@/lib/store";
+import type { AppState, Item, Resume } from "@/lib/types";
 import { Logo, Menu, Toaster, cx, toast } from "./ui";
 
-/** Library state for pages inside the app shell. Suspends until loaded in the browser. */
-export const useApp = useLibrary;
+export { useApp };
+
+/** The name typed on the create-account form, kept until the emailed link signs them in. */
+export const PENDING_NAME_KEY = "longlist:pending-name";
+
+/** Sign out, then leave the app. */
+export function useSignOut() {
+  const { signOut } = useAuthActions();
+  const router = useRouter();
+  return async () => {
+    await signOut();
+    router.push("/sign-in");
+  };
+}
 
 const NAV = [
   { href: "/library", label: "Library", icon: BookOpen },
@@ -46,8 +61,9 @@ function ActiveNav() {
 
 function AccountMenu({ state }: { state: AppState }) {
   const router = useRouter();
-  const name = state.session?.name || state.profile.name || "You";
-  const email = state.session?.email || state.profile.email;
+  const signOut = useSignOut();
+  const name = state.profile.name || "You";
+  const email = state.account.email || state.profile.email;
   const initials = name
     .split(/\s+/)
     .map((p) => p[0])
@@ -70,21 +86,12 @@ function AccountMenu({ state }: { state: AppState }) {
         { label: email ? `${name}, ${email}` : name, onSelect: () => router.push("/account") },
         "divider",
         { label: "Account settings", icon: <Settings />, onSelect: () => router.push("/account") },
-        {
-          label: "Load sample library",
-          icon: <RotateCcw />,
-          onSelect: () => {
-            loadSampleData();
-            toast("Loaded the sample library");
-          },
-        },
         "divider",
         {
           label: "Sign out",
           icon: <LogOut />,
           onSelect: () => {
-            signOut();
-            router.push("/sign-in");
+            signOut().catch(() => toast("Couldn't sign out. Check your connection and try again."));
           },
         },
       ]}
@@ -108,7 +115,7 @@ function TopBar({ state }: { state: AppState | null }) {
   );
 }
 
-/** Shown while the library loads from browser storage. Pages wrap their content in Suspense with this. */
+/** Shown while the library loads. */
 export function Placeholder() {
   return (
     <div className="mx-auto max-w-[90rem] px-6 py-10" aria-busy="true" aria-label="Loading your library">
@@ -123,8 +130,66 @@ export function Placeholder() {
   );
 }
 
+/** Loads the library and resumes, and makes the profile on someone's first visit. */
+function useAppData(): AppState | null {
+  const convex = useConvex();
+  registerClient(convex);
+  const router = useRouter();
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const library = useQuery(api.library.get);
+  const resumes = useQuery(api.resumes.list);
+  const account = useQuery(api.account.info);
+
+  // The session ended (signed out in another tab, or expired): back to sign-in.
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) router.replace("/sign-in");
+  }, [isLoading, isAuthenticated, router]);
+
+  const creating = useRef(false);
+  useEffect(() => {
+    if (!library || library.profile || creating.current) return;
+    creating.current = true;
+    const name = localStorage.getItem(PENDING_NAME_KEY) ?? undefined;
+    ensureProfile(name)
+      .then(() => localStorage.removeItem(PENDING_NAME_KEY))
+      .catch(() => {
+        creating.current = false;
+        toast("Couldn't set up your account. Reload the page to try again.");
+      });
+  }, [library]);
+
+  return useMemo(() => {
+    if (!library?.profile || !resumes || !account) return null;
+    const { defaultResumeId, ...profile } = library.profile;
+    return {
+      account,
+      profile,
+      items: library.items as Item[],
+      resumes: resumes as Resume[],
+      defaultResumeId,
+    };
+  }, [library, resumes, account]);
+}
+
+/**
+ * A promise that resolves with the data the first time it's loaded. Pages suspend on it.
+ * It resolves during render, before the pages render, so they never wait on data that's
+ * already here. Resolving again later does nothing.
+ */
+function useReady(state: AppState | null): Promise<AppState> {
+  const [ready] = useState(() => {
+    let resolve!: (s: AppState) => void;
+    const promise = new Promise<AppState>((r) => (resolve = r));
+    return { promise, resolve };
+  });
+  if (state) ready.resolve(state);
+  return ready.promise;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
-  const state = useAppState();
+  const state = useAppData();
+  const ready = useReady(state);
+  const data = useMemo<AppData>(() => ({ state, ready }), [state, ready]);
   return (
     <>
       <a
@@ -134,7 +199,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <TopBar state={state} />
-      <main id="main">{children}</main>
+      {/* Always render the page; it shows its own placeholder until the data loads (see useApp). */}
+      <main id="main">
+        <AppContext value={data}>{children}</AppContext>
+      </main>
       <Toaster />
     </>
   );

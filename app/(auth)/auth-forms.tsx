@@ -1,60 +1,62 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { useConvexAuth } from "convex/react";
+import {
+  useCompletePasswordRecovery,
+  useSignInWithEmailPassword,
+  useSignUpWithEmailPassword,
+  useStartPasswordRecovery,
+} from "@convex-dev/auth/methods/email-password/react";
+import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/email-password";
+import { api } from "@/convex/_generated/api";
 import { Button, Field } from "@/components/ui";
-import { createAccount, signIn } from "@/lib/store";
+import { PENDING_NAME_KEY } from "@/components/app-shell";
+import { authErrorMessage } from "./auth-errors";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN = DEFAULT_MIN_PASSWORD_LENGTH;
 
-function ProviderButtons({ verb }: { verb: string }) {
+/** Once a session exists, go to the app. */
+function useGoToAppWhenSignedIn() {
   const router = useRouter();
-  const go = () => {
-    signIn("jordan.reyes@example.com");
-    router.push("/library");
-  };
+  const { isAuthenticated } = useConvexAuth();
+  useEffect(() => {
+    if (isAuthenticated) router.replace("/library");
+  }, [isAuthenticated, router]);
+}
+
+function FormError({ children }: { children?: string }) {
+  if (!children) return null;
   return (
-    <div className="grid gap-2.5">
-      <Button size="lg" onClick={go} className="w-full">
-        <GoogleIcon /> {verb} with Google
-      </Button>
-      <Button size="lg" onClick={go} className="w-full">
-        <LinkedInIcon /> {verb} with LinkedIn
-      </Button>
-    </div>
+    <p role="alert" className="rounded-control bg-red-wash px-3 py-2 text-sm text-red">
+      {children}
+    </p>
   );
 }
 
-function Divider() {
-  return (
-    <div className="my-6 flex items-center gap-3 text-sm text-ink-3">
-      <span className="h-px flex-1 bg-rule" />
-      or use email
-      <span className="h-px flex-1 bg-rule" />
-    </div>
-  );
-}
+/* ---------------------------------------------------------------- Sign in */
 
 export function SignInForm() {
+  useGoToAppWhenSignedIn();
   const router = useRouter();
+  const { signIn, pending } = useSignInWithEmailPassword(api.auth);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
-  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const next: typeof errors = {};
     if (!EMAIL.test(email)) next.email = "Enter an email address like name@example.com.";
     if (!password) next.password = "Enter your password.";
     setErrors(next);
     if (Object.keys(next).length) return;
-    setBusy(true);
-    setTimeout(() => {
-      signIn(email);
-      router.push("/library");
-    }, 450);
+    const result = await signIn({ email: email.trim(), password });
+    if (result.status === "complete") router.replace("/library");
+    else setErrors({ form: authErrorMessage(result.userError) });
   }
 
   return (
@@ -67,18 +69,13 @@ export function SignInForm() {
         </Link>
       </p>
 
-      <div className="mt-8">
-        <ProviderButtons verb="Continue" />
-      </div>
-      <Divider />
-
-      <form onSubmit={submit} noValidate className="grid gap-5">
+      <form onSubmit={submit} noValidate className="mt-8 grid gap-5">
         <Field label="Email" error={errors.email}>
           {(p) => (
             <input
               {...p}
               type="email"
-              autoComplete="email"
+              autoComplete="username"
               className="field"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -105,36 +102,66 @@ export function SignInForm() {
             Forgot your password?
           </Link>
         </div>
-        <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-1 w-full">
-          {busy ? "Signing in…" : "Sign in"}
+        <FormError>{errors.form}</FormError>
+        <Button type="submit" variant="primary" size="lg" disabled={pending} className="mt-1 w-full">
+          {pending ? "Signing in…" : "Sign in"}
         </Button>
       </form>
     </>
   );
 }
 
+/* ---------------------------------------------------------------- Create account */
+
 export function CreateAccountForm() {
-  const router = useRouter();
+  useGoToAppWhenSignedIn();
+  const { signUp, pending } = useSignUpWithEmailPassword(api.auth);
   const [form, setForm] = useState({ name: "", email: "", password: "" });
-  const [errors, setErrors] = useState<Partial<typeof form>>({});
-  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Partial<typeof form> & { form?: string }>({});
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const next: typeof errors = {};
     if (!form.name.trim()) next.name = "Enter your name. It goes at the top of your resumes.";
     if (!EMAIL.test(form.email)) next.email = "Enter an email address like name@example.com.";
-    if (form.password.length < 8) next.password = "Use at least 8 characters.";
+    if (form.password.length < MIN) next.password = `Use at least ${MIN} characters.`;
     setErrors(next);
     if (Object.keys(next).length) return;
-    setBusy(true);
-    setTimeout(() => {
-      createAccount({ name: form.name.trim(), email: form.email });
-      router.push("/library");
-    }, 500);
+    const result = await signUp({ email: form.email.trim(), password: form.password });
+    if (!result.success) {
+      const u = result.userError;
+      const message = authErrorMessage(u);
+      if (u.error.startsWith("PASSWORD_")) setErrors({ password: message });
+      else if (u.error === "INVALID_EMAIL" || u.error === "EMAIL_TAKEN") setErrors({ email: message });
+      else setErrors({ form: message });
+      return;
+    }
+    // The account exists but has no session until the emailed link is opened.
+    // Keep the name so the profile can start with it.
+    localStorage.setItem(PENDING_NAME_KEY, form.name.trim());
+    setSentTo(form.email.trim());
   }
+
+  if (sentTo)
+    return (
+      <>
+        <h1 className="display text-4xl">Check your email</h1>
+        <p className="mt-4 text-ink-2">
+          We sent a link to <span className="font-semibold text-ink">{sentTo}</span>. Open it in this browser to finish
+          creating your account.
+        </p>
+        <p className="mt-3 text-sm text-ink-2">Nothing there? Check your spam folder, or wait a minute.</p>
+        <button
+          onClick={() => setSentTo(null)}
+          className="mt-8 text-ink-2 underline-offset-4 hover:text-ink hover:underline"
+        >
+          Use a different email
+        </button>
+      </>
+    );
 
   return (
     <>
@@ -146,21 +173,16 @@ export function CreateAccountForm() {
         </Link>
       </p>
 
-      <div className="mt-8">
-        <ProviderButtons verb="Sign up" />
-      </div>
-      <Divider />
-
-      <form onSubmit={submit} noValidate className="grid gap-5">
+      <form onSubmit={submit} noValidate className="mt-8 grid gap-5">
         <Field label="Full name" error={errors.name}>
           {(p) => <input {...p} autoComplete="name" className="field" value={form.name} onChange={set("name")} />}
         </Field>
-        <Field label="Email" error={errors.email}>
+        <Field label="Email" hint="We'll send a link to confirm it." error={errors.email}>
           {(p) => (
-            <input {...p} type="email" autoComplete="email" className="field" value={form.email} onChange={set("email")} />
+            <input {...p} type="email" autoComplete="username" className="field" value={form.email} onChange={set("email")} />
           )}
         </Field>
-        <Field label="Password" hint="At least 8 characters." error={errors.password}>
+        <Field label="Password" hint={`At least ${MIN} characters.`} error={errors.password}>
           {(p) => (
             <input
               {...p}
@@ -172,8 +194,9 @@ export function CreateAccountForm() {
             />
           )}
         </Field>
-        <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-1 w-full">
-          {busy ? "Creating account…" : "Create account"}
+        <FormError>{errors.form}</FormError>
+        <Button type="submit" variant="primary" size="lg" disabled={pending} className="mt-1 w-full">
+          {pending ? "Creating account…" : "Create account"}
         </Button>
         <p className="text-xs text-ink-2">
           By creating an account you agree to the Terms and Privacy Policy. We never share your resume data.
@@ -183,30 +206,42 @@ export function CreateAccountForm() {
   );
 }
 
-export function ResetPasswordForm() {
+/* ---------------------------------------------------------------- Reset password */
+
+/** /reset-password asks for an email; the emailed link opens it again with a code. */
+export function ResetPassword() {
+  const code = useSearchParams().get("code");
+  return code ? <ChooseNewPassword emailCode={code} /> : <RequestReset />;
+}
+
+function RequestReset() {
+  const { startPasswordRecovery, pending } = useStartPasswordRecovery(api.auth);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string>();
-  const [sent, setSent] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     if (!EMAIL.test(email)) return setError("Enter the email address you signed up with.");
     setError(undefined);
-    setSent(true);
+    const result = await startPasswordRecovery({ email: email.trim() });
+    if (result.success) setSentTo(result.sentTo);
+    else setError(authErrorMessage(result.userError));
   }
 
-  if (sent)
+  if (sentTo)
     return (
       <>
         <h1 className="display text-4xl">Check your email</h1>
         <p className="mt-4 text-ink-2">
-          We sent a reset link to <span className="font-semibold text-ink">{email}</span>. It works for 30 minutes.
+          We sent a reset link to <span className="font-semibold text-ink">{sentTo}</span>. Open it in this browser within
+          10 minutes.
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
           <Link href="/sign-in" className="font-semibold text-pen underline-offset-4 hover:underline">
             Back to sign in
           </Link>
-          <button onClick={() => setSent(false)} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">
+          <button onClick={() => setSentTo(null)} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">
             Use a different email
           </button>
         </div>
@@ -223,15 +258,15 @@ export function ResetPasswordForm() {
             <input
               {...p}
               type="email"
-              autoComplete="email"
+              autoComplete="username"
               className="field"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
           )}
         </Field>
-        <Button type="submit" variant="primary" size="lg" className="w-full">
-          Send reset link
+        <Button type="submit" variant="primary" size="lg" disabled={pending} className="w-full">
+          {pending ? "Sending…" : "Send reset link"}
         </Button>
         <Link href="/sign-in" className="text-sm text-ink-2 underline-offset-4 hover:text-ink hover:underline">
           Back to sign in
@@ -241,25 +276,59 @@ export function ResetPasswordForm() {
   );
 }
 
-function GoogleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4.5" aria-hidden="true">
-      <path fill="#4285F4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.3h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2.1-1.9 3.3-4.8 3.3-8.1z" />
-      <path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1-3.7 1-2.9 0-5.3-1.9-6.2-4.5H2.1v2.8A11 11 0 0 0 12 23z" />
-      <path fill="#FBBC05" d="M5.8 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.1a11 11 0 0 0 0 9.8z" />
-      <path fill="#EA4335" d="M12 5.4c1.6 0 3 .6 4.2 1.6l3.1-3.1A11 11 0 0 0 2.1 7.1l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z" />
-    </svg>
-  );
-}
+function ChooseNewPassword({ emailCode }: { emailCode: string }) {
+  const router = useRouter();
+  const state = useCompletePasswordRecovery(api.auth, { emailCode });
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string>();
 
-function LinkedInIcon() {
+  useEffect(() => {
+    if (state.status === "complete") router.replace("/library");
+  }, [state.status, router]);
+
+  if (state.status === "loading" || state.status === "complete")
+    return <p className="text-ink-2">{state.status === "loading" ? "Checking your link…" : "Signing you in…"}</p>;
+
+  if (state.status === "error")
+    return (
+      <>
+        <h1 className="display text-4xl">This link can&apos;t be used</h1>
+        <p className="mt-4 text-ink-2">{authErrorMessage(state.userError)}</p>
+        <Link href="/reset-password" className="mt-8 inline-block font-semibold text-pen underline-offset-4 hover:underline">
+          Send a new link
+        </Link>
+      </>
+    );
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (state.status !== "ready") return;
+    if (password.length < MIN) return setError(`Use at least ${MIN} characters.`);
+    const result = await state.completePasswordRecovery({ newPassword: password });
+    setError(result.status === "error" ? authErrorMessage(result.userError) : undefined);
+  }
+
   return (
-    <svg viewBox="0 0 24 24" className="size-4.5" aria-hidden="true">
-      <rect width="24" height="24" rx="4" fill="#0A66C2" />
-      <path
-        fill="#fff"
-        d="M7.1 9.5h2.6v8.3H7.1zM8.4 5.4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM11.3 9.5h2.5v1.1c.4-.7 1.2-1.3 2.5-1.3 2.6 0 3.1 1.7 3.1 4v4.5h-2.6v-4c0-1 0-2.2-1.3-2.2-1.4 0-1.6 1-1.6 2.1v4.1h-2.6z"
-      />
-    </svg>
+    <>
+      <h1 className="display text-4xl">Choose a new password</h1>
+      <p className="mt-3 text-ink-2">You&apos;ll be signed in, and signed out everywhere else.</p>
+      <form onSubmit={submit} noValidate className="mt-8 grid gap-5">
+        <Field label="New password" hint={`At least ${MIN} characters.`} error={error}>
+          {(p) => (
+            <input
+              {...p}
+              type="password"
+              autoComplete="new-password"
+              className="field"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          )}
+        </Field>
+        <Button type="submit" variant="primary" size="lg" disabled={state.pending} className="w-full">
+          {state.pending ? "Saving…" : "Save and sign in"}
+        </Button>
+      </form>
+    </>
   );
 }

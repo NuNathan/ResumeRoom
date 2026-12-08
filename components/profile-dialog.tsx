@@ -2,9 +2,10 @@
 
 import { useId, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { updateProfile } from "@/lib/store";
-import { uid } from "@/lib/format";
+import { errorMessage, updateProfile, useApp } from "@/lib/store";
+import { plural, uid } from "@/lib/format";
 import type { Address, Profile } from "@/lib/types";
+import { ResumeImpact, titleList } from "./resume-impact";
 import { Button, Dialog, Field, IconButton, toast } from "./ui";
 
 type TextKey = "name" | "headline" | "email" | "phone";
@@ -31,24 +32,46 @@ function ProfileForm({ profile, onDone }: { profile: Profile; onDone: () => void
   );
   const [defaultId, setDefaultId] = useState(profile.defaultAddressId ?? profile.addresses[0]?.id ?? addresses[0].id);
   const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const { resumes } = useApp();
+  const existingIds = new Set(profile.addresses.map((a) => a.id));
+  // Resumes that chose an address you've removed go back to your default.
+  const keptIds = new Set(addresses.filter((a) => a.text.trim()).map((a) => a.id));
+  const losingAddress = resumes.filter((r) => r.addressId && !keptIds.has(r.addressId));
 
-  function save(e: React.FormEvent) {
+  async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!draft.name.trim()) return setError("Add your name. It's the first line of every resume.");
     const kept = addresses
       .map((a) => ({ ...a, label: a.label.trim(), text: a.text.trim() }))
       .filter((a) => a.text);
-    updateProfile({
-      ...draft,
-      addresses: kept,
-      defaultAddressId: kept.some((a) => a.id === defaultId) ? defaultId : kept[0]?.id,
-    });
-    toast("Saved your details");
-    onDone();
+    setSaving(true);
+    try {
+      await updateProfile(
+        { ...draft, addresses: kept, defaultAddressId: kept.some((a) => a.id === defaultId) ? defaultId : kept[0]?.id },
+        existingIds,
+      );
+      toast(resumes.length ? `Saved and updated ${plural(resumes.length, "resume")}` : "Saved your details");
+      onDone();
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't save your details. Check your connection and try again."));
+      setSaving(false);
+    }
   }
 
   return (
     <form noValidate onSubmit={save} className="grid grid-cols-2 gap-x-4 gap-y-5">
+      {resumes.length > 0 && (
+        <div className="col-span-2">
+          <ResumeImpact resumes={resumes}>
+            {resumes.length === 1
+              ? "Your saved resume prints these details, so saving changes updates it too."
+              : `All ${resumes.length} of your saved resumes print these details, so saving changes updates every one of them.`}
+            {losingAddress.length > 0 &&
+              ` ${titleList(losingAddress)} ${losingAddress.length === 1 ? "uses an address" : "use addresses"} you removed and will switch to your default.`}
+          </ResumeImpact>
+        </div>
+      )}
       {FIELDS.map((f) => (
         <Field
           key={f.key}
@@ -74,8 +97,8 @@ function ProfileForm({ profile, onDone }: { profile: Profile; onDone: () => void
 
       <div className="col-span-2 mt-2 flex justify-end gap-2">
         <Button onClick={onDone}>Cancel</Button>
-        <Button type="submit" variant="primary">
-          Save details
+        <Button type="submit" variant="primary" disabled={saving}>
+          {saving ? "Saving…" : resumes.length ? `Save and update ${plural(resumes.length, "resume")}` : "Save details"}
         </Button>
       </div>
     </form>

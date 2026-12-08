@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
-import { ResetPasswordForm } from "../auth-forms";
+import { Suspense } from "react";
+import { ResetPassword } from "../auth-forms";
 
 export const metadata: Metadata = { title: "Reset password" };
 
 export default function Page() {
-  return <ResetPasswordForm />;
+  return (
+    <Suspense>
+      <ResetPassword />
+    </Suspense>
+  );
 }

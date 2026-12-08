@@ -16,16 +16,17 @@ import {
 } from "lucide-react";
 import { KINDS, LIBRARY_ORDER, itemText, itemTitle } from "@/lib/kinds";
 import { defaultAddress } from "@/lib/compose";
-import { formatMonth, formatRange, plural, stripProtocol, uid } from "@/lib/format";
-import { deleteItem, loadSampleData, restore, saveItem, snapshot } from "@/lib/store";
-import type { Item, ItemKind, ItemOf } from "@/lib/types";
+import { formatMonth, formatRange, plural, stripProtocol } from "@/lib/format";
+import { addItems, deleteItem, duplicateItem, errorMessage, loadSampleData } from "@/lib/store";
+import type { Item, ItemKind, ItemOf, Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
 import { ImportDialog } from "./import-dialog";
 import { ItemEditor, blankItem } from "./item-editor";
 import { NewResumeDialog } from "./new-resume-dialog";
 import { GroupSelect } from "./group-select";
 import { ProfileDialog } from "./profile-dialog";
-import { Button, IconButton, Menu, toast } from "./ui";
+import { onResumesText } from "./resume-impact";
+import { Button, ConfirmDialog, IconButton, Menu, toast } from "./ui";
 
 type Editing = { item: Item; isNew: boolean } | null;
 
@@ -37,9 +38,12 @@ export function Library() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [newResumeOpen, setNewResumeOpen] = useState(false);
 
+  const [confirmDelete, setConfirmDelete] = useState<Item | null>(null);
+
+  /** Which saved resumes pick each item. Editing an item changes all of them. */
   const usage = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of resumes) for (const id of Object.keys(r.picks)) m.set(id, (m.get(id) ?? 0) + 1);
+    const m = new Map<string, Resume[]>();
+    for (const r of resumes) for (const id of Object.keys(r.picks)) m.set(id, [...(m.get(id) ?? []), r]);
     return m;
   }, [resumes]);
 
@@ -54,11 +58,19 @@ export function Library() {
 
   const add = (kind: ItemKind) => setEditing({ item: blankItem(kind), isNew: true });
   const edit = (item: Item) => setEditing({ item, isNew: false });
-  const remove = (item: Item) => {
-    const before = snapshot();
-    deleteItem(item.id);
-    toast(`Deleted “${itemTitle(item)}”`, { label: "Undo", run: () => restore(before) });
+  const reallyRemove = async (item: Item) => {
+    try {
+      const undo = await deleteItem(item.id);
+      toast(`Deleted “${itemTitle(item)}”`, {
+        label: "Undo",
+        run: () => void undo().catch((e) => toast(errorMessage(e, "Couldn't undo. It may have changed since."))),
+      });
+    } catch (e) {
+      toast(errorMessage(e, "Couldn't delete it. Check your connection and try again."));
+    }
   };
+  // Deleting something that's on saved resumes takes it off them too, so ask first.
+  const remove = (item: Item) => (usage.get(item.id)?.length ? setConfirmDelete(item) : reallyRemove(item));
   const actions: RowActions = { edit, remove, usage };
 
   const empty = items.length === 0;
@@ -205,7 +217,30 @@ export function Library() {
         </div>
       )}
 
-      <ItemEditor item={editing?.item ?? null} isNew={!!editing?.isNew} groups={skillGroups} onClose={() => setEditing(null)} />
+      <ItemEditor
+        item={editing?.item ?? null}
+        isNew={!!editing?.isNew}
+        groups={skillGroups}
+        usedOn={editing ? (usage.get(editing.item.id) ?? []) : []}
+        onClose={() => setEditing(null)}
+      />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title={confirmDelete ? `Delete “${itemTitle(confirmDelete)}”?` : ""}
+        confirmLabel={
+          confirmDelete ? `Delete and update ${plural(usage.get(confirmDelete.id)?.length ?? 0, "resume")}` : "Delete"
+        }
+        danger
+        onConfirm={() => confirmDelete && reallyRemove(confirmDelete)}
+      >
+        {confirmDelete && (
+          <p>
+            {onResumesText(usage.get(confirmDelete.id) ?? [])} Deleting it from your library also takes it off{" "}
+            {(usage.get(confirmDelete.id)?.length ?? 0) === 1 ? "that resume" : "those resumes"}.
+          </p>
+        )}
+      </ConfirmDialog>
       <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} existing={items} />
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} profile={profile} />
       <NewResumeDialog open={newResumeOpen} onClose={() => setNewResumeOpen(false)} />
@@ -244,10 +279,11 @@ function EmptyLibrary({ onImport, onAdd }: { onImport: () => void; onAdd: () => 
           </Button>
         </div>
         <button
-          onClick={() => {
-            loadSampleData();
-            toast("Loaded the sample library");
-          }}
+          onClick={() =>
+            loadSampleData()
+              .then(() => toast("Loaded the sample library"))
+              .catch((e) => toast(errorMessage(e, "Couldn't load the sample library. Try again.")))
+          }
           className="mt-6 text-sm text-ink-2 underline underline-offset-4 hover:text-ink"
         >
           Or explore with a sample library
@@ -277,7 +313,7 @@ function EmptyLibrary({ onImport, onAdd }: { onImport: () => void; onAdd: () => 
 
 /* ---------------------------------------------------------------- Rows */
 
-type RowActions = { edit: (i: Item) => void; remove: (i: Item) => void; usage: Map<string, number> };
+type RowActions = { edit: (i: Item) => void; remove: (i: Item) => void; usage: Map<string, Resume[]> };
 
 function RowMenu({ item, actions }: { item: Item; actions: RowActions }) {
   return (
@@ -293,14 +329,10 @@ function RowMenu({ item, actions }: { item: Item; actions: RowActions }) {
         {
           label: "Duplicate",
           icon: <Plus />,
-          onSelect: () => {
-            const copy = structuredClone(item);
-            copy.id = uid("i");
-            copy.createdAt = Date.now();
-            if ("bullets" in copy) copy.bullets = copy.bullets.map((b) => ({ ...b, id: uid("b") }));
-            saveItem(copy);
-            toast("Duplicated");
-          },
+          onSelect: () =>
+            duplicateItem(item.id)
+              .then(() => toast("Duplicated"))
+              .catch((e) => toast(errorMessage(e, "Couldn't duplicate it. Try again."))),
         },
         "divider",
         { label: "Delete", icon: <Trash2 />, danger: true, onSelect: () => actions.remove(item) },
@@ -365,7 +397,7 @@ function Row({ item, actions }: { item: Item; actions: RowActions }) {
             <RowMenu item={item} actions={actions} />
           </span>
         </div>
-        <Usage n={actions.usage.get(item.id)} />
+        <Usage n={actions.usage.get(item.id)?.length} />
       </div>
     </li>
   );
@@ -424,11 +456,12 @@ function Skills({ skills, groups, actions }: { skills: ItemOf<"skill">[]; groups
       .map((s) => s.trim())
       .filter(Boolean);
     if (!names.length) return;
-    names.forEach((name) =>
-      saveItem({ kind: "skill", id: uid("i"), createdAt: Date.now(), name, group, tags: [name.toLowerCase()] }),
-    );
-    toast(`Added ${plural(names.length, "skill")} to ${group}`);
-    setText("");
+    addItems(names.map((name) => ({ kind: "skill", id: "", createdAt: 0, name, group, tags: [name.toLowerCase()] })))
+      .then(() => {
+        toast(`Added ${plural(names.length, "skill")} to ${group}`);
+        setText("");
+      })
+      .catch((e) => toast(errorMessage(e, "Couldn't add those skills. Try again.")));
   }
 
   return (
@@ -442,7 +475,9 @@ function Skills({ skills, groups, actions }: { skills: ItemOf<"skill">[]; groups
                 <span key={s.id} className="group/chip inline-flex items-center rounded-control border border-rule bg-desk/40 text-sm">
                   <button onClick={() => actions.edit(s)} className="py-1 pr-1 pl-2.5 font-medium hover:text-pen">
                     {s.name}
-                    {actions.usage.get(s.id) ? <span className="sr-only">, on {plural(actions.usage.get(s.id)!, "resume")}</span> : null}
+                    {actions.usage.get(s.id)?.length ? (
+                      <span className="sr-only">, on {plural(actions.usage.get(s.id)!.length, "resume")}</span>
+                    ) : null}
                   </button>
                   <button
                     onClick={() => actions.remove(s)}

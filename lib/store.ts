@@ -1,203 +1,227 @@
 "use client";
 
-import { use, useSyncExternalStore } from "react";
+import { createContext, use, useContext } from "react";
 import { browser } from "react-dom";
-import { emptyState, sampleState } from "./seed";
-import type { AppState, Item, Profile, Resume, Session } from "./types";
-import { uid } from "./format";
+import type { ConvexReactClient } from "convex/react";
+import type { OptimisticLocalStore } from "convex/browser";
+import type { FunctionArgs } from "convex/server";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { AppState, Item, Pick as ResumePick, Profile, Resume } from "./types";
 
 /**
- * Front-end-only store. Everything lives in localStorage until a backend exists.
- * Swap these functions for Convex queries/mutations later; components only use the hooks
- * and actions exported here.
+ * The app's data, backed by Convex. The app shell loads the library and resumes and
+ * provides them here; the actions below write through Convex mutations. Resume edits
+ * apply optimistically so picking and typing stay instant.
  */
 
-const KEY = "longlist:v1";
-let state: AppState | null = null;
-const listeners = new Set<() => void>();
+/** What the app shell provides: the data once loaded, and a promise for it until then. */
+export type AppData = { state: AppState | null; ready: Promise<AppState> };
 
-function read(): AppState {
-  if (state) return state;
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as AppState;
-      if (parsed?.version === 1) return (state = migrate(parsed));
-    }
-  } catch {
-    /* fall through to sample data */
-  }
-  return (state = sampleState(null));
-}
-
-/** Older saves kept a single `location` string on the profile. */
-function migrate(s: AppState): AppState {
-  const p = s.profile as AppState["profile"] & { location?: string };
-  if (Array.isArray(p.addresses)) return s;
-  const { location, ...rest } = p;
-  const addresses = location ? [{ id: uid("a"), label: "", text: location }] : [];
-  return { ...s, profile: { ...rest, addresses, defaultAddressId: addresses[0]?.id } };
-}
-
-function write(next: AppState) {
-  state = next;
-  try {
-    localStorage.setItem(KEY, JSON.stringify(next));
-  } catch {
-    /* storage full or blocked: keep working in memory */
-  }
-  listeners.forEach((l) => l());
-}
-
-function update(fn: (s: AppState) => AppState) {
-  write(fn(read()));
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY) {
-      state = null;
-      listener();
-    }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
-/** Null on the server and during hydration. For chrome that renders before data loads. */
-export function useAppState(): AppState | null {
-  return useSyncExternalStore(subscribe, read, () => null);
-}
+export const AppContext = createContext<AppData | null>(null);
 
 /**
- * The library, read from this browser's storage. Suspends on the server, so call it
- * inside a <Suspense> boundary; the boundary's fallback is the prerendered HTML.
+ * Library and resumes for pages inside the app shell. Suspends until they load, so call
+ * it inside a <Suspense> boundary; every app page has one with the loading placeholder.
+ *
+ * The shell always renders the page (rather than a placeholder in its place), so Next's
+ * instant-navigation check can see it.
  */
-export function useLibrary(): AppState {
-  use(browser("The library is stored in this browser until a backend exists."));
-  return useSyncExternalStore(subscribe, read, read);
+export function useApp(): AppState {
+  const data = useContext(AppContext);
+  if (!data) throw new Error("useApp must be used inside the app shell.");
+  // The data comes from Convex in the browser, so the server sends the Suspense fallback.
+  use(browser("Your library loads from Convex in the browser."));
+  // Always call use() here, even once loaded: React needs the same use() calls on every
+  // render of a component that suspended. Once resolved it returns without suspending.
+  const firstLoad = use(data.ready);
+  return data.state ?? firstLoad;
 }
 
-/* ---------- session ---------- */
+let client: ConvexReactClient | null = null;
 
-export function signIn(email: string) {
-  const name = email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  const current = read();
-  // Signing in to the demo keeps any existing library; a fresh browser gets sample data.
-  write({ ...current, session: { name: current.profile.name || name, email } });
+/** The app shell registers its Convex client so the actions below can use it. */
+export function registerClient(c: ConvexReactClient) {
+  client = c;
 }
 
-export function createAccount(session: Session) {
-  write(emptyState(session));
+function convex(): ConvexReactClient {
+  if (!client) throw new Error("Convex isn't ready yet.");
+  return client;
 }
 
-export function signOut() {
-  update((s) => ({ ...s, session: null }));
-}
+/* Ids come from the server as strings; these mark where they go back in. */
+const itemId = (id: string) => id as Id<"items">;
+const resumeId = (id: string) => id as Id<"resumes">;
+const bulletId = (id: string) => id as Id<"bullets">;
+const addressId = (id: string) => id as Id<"addresses">;
 
-export function loadSampleData() {
-  update((s) => sampleState(s.session));
+/** Errors thrown with ConvexError carry a message meant for people. */
+export function errorMessage(e: unknown, fallback = "Something went wrong. Try again."): string {
+  const data = (e as { data?: unknown })?.data;
+  return typeof data === "string" ? data : fallback;
 }
 
 /* ---------- profile ---------- */
 
-export function updateProfile(profile: Profile) {
-  update((s) => ({ ...s, profile }));
+export async function ensureProfile(name?: string) {
+  await convex().mutation(api.account.ensureProfile, { name });
+}
+
+export async function updateProfile(profile: Profile, existingAddressIds: Set<string>) {
+  const defaultId = profile.defaultAddressId ?? profile.addresses[0]?.id;
+  await convex().mutation(api.account.saveProfile, {
+    name: profile.name,
+    headline: profile.headline,
+    email: profile.email,
+    phone: profile.phone,
+    addresses: profile.addresses.map((a) => ({
+      id: existingAddressIds.has(a.id) ? addressId(a.id) : null,
+      label: a.label,
+      text: a.text,
+      isDefault: a.id === defaultId,
+    })),
+  });
 }
 
 /* ---------- items ---------- */
 
-export function saveItem(item: Item) {
-  update((s) => {
-    const exists = s.items.some((i) => i.id === item.id);
-    return {
-      ...s,
-      items: exists ? s.items.map((i) => (i.id === item.id ? item : i)) : [...s.items, item],
-    };
+/** An item's fields without its id, timestamps or bullets: what the server stores on the item. */
+type ItemData = FunctionArgs<typeof api.items.save>["data"];
+
+function itemData(item: Item): ItemData {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { id, createdAt, ...rest } = item;
+  const data: Record<string, unknown> = { ...rest };
+  delete data.bullets;
+  return data as ItemData;
+}
+
+/**
+ * Save an item. `original` is the item as it was loaded (undefined for a new one), so
+ * bullets that already exist keep their ids, and their place on resumes.
+ */
+export async function saveItem(item: Item, original?: Item) {
+  const known = new Set(original && "bullets" in original ? original.bullets.map((b) => b.id) : []);
+  await convex().mutation(api.items.save, {
+    id: original ? itemId(item.id) : undefined,
+    data: itemData(item),
+    bullets:
+      "bullets" in item
+        ? item.bullets.map((b) => ({ id: known.has(b.id) ? bulletId(b.id) : null, text: b.text }))
+        : undefined,
   });
 }
 
-export function addItems(items: Item[]) {
-  update((s) => ({ ...s, items: [...s.items, ...items] }));
+export async function addItems(items: Item[]) {
+  await convex().mutation(api.items.addMany, {
+    items: items.map((i) => ({
+      data: itemData(i),
+      bullets: "bullets" in i ? i.bullets.map((b) => b.text) : undefined,
+    })),
+  });
 }
 
-export function deleteItem(id: string) {
-  update((s) => ({
-    ...s,
-    items: s.items.filter((i) => i.id !== id),
-    resumes: s.resumes.map((r) => {
-      if (!(id in r.picks)) return r;
-      const picks = { ...r.picks };
-      delete picks[id];
-      return { ...r, picks };
-    }),
-  }));
+export async function duplicateItem(id: string) {
+  await convex().mutation(api.items.duplicate, { id: itemId(id) });
+}
+
+/** Delete an item everywhere. Returns a function that undoes it. */
+export async function deleteItem(id: string): Promise<() => Promise<void>> {
+  const removed = await convex().mutation(api.items.remove, { id: itemId(id) });
+  return async () => {
+    await convex().mutation(api.items.restore, { removed });
+  };
 }
 
 /* ---------- resumes ---------- */
 
-export function createResume(
-  input: Pick<Resume, "title" | "target"> & Partial<Pick<Resume, "picks" | "template" | "paper" | "addressId">>,
-): Resume {
-  const now = Date.now();
-  const resume: Resume = {
-    id: uid("r"),
-    title: input.title,
-    target: input.target,
-    picks: input.picks ?? {},
-    template: input.template ?? "classic",
-    paper: input.paper ?? "letter",
-    addressId: input.addressId,
-    createdAt: now,
-    updatedAt: now,
-  };
-  update((s) => ({ ...s, resumes: [resume, ...s.resumes] }));
-  return resume;
-}
-
-export function updateResume(id: string, fn: (r: Resume) => Resume) {
-  update((s) => ({
-    ...s,
-    resumes: s.resumes.map((r) => (r.id === id ? { ...fn(r), updatedAt: Date.now() } : r)),
+function picksArg(picks: Record<string, ResumePick>) {
+  return Object.entries(picks).map(([id, p]) => ({
+    itemId: itemId(id),
+    by: p.by,
+    bullets: p.bullets?.map(bulletId),
+    reason: p.reason,
   }));
 }
 
-export function duplicateResume(id: string) {
-  update((s) => {
-    const src = s.resumes.find((r) => r.id === id);
-    if (!src) return s;
-    const now = Date.now();
-    const copy: Resume = { ...src, id: uid("r"), title: `${src.title} (copy)`, createdAt: now, updatedAt: now };
-    return { ...s, resumes: [copy, ...s.resumes] };
+function patchResume(store: OptimisticLocalStore, id: string, fn: (r: Resume) => Resume) {
+  const list = store.getQuery(api.resumes.list, {});
+  if (!list) return;
+  const now = Date.now();
+  const next = (list as unknown as Resume[]).map((r) => (r.id === id ? { ...fn(r), updatedAt: now } : r));
+  next.sort((a, b) => b.updatedAt - a.updatedAt);
+  store.setQuery(api.resumes.list, {}, next as unknown as typeof list);
+}
+
+export async function createResume(
+  input: Pick<Resume, "title" | "target"> & Partial<Pick<Resume, "picks" | "template" | "paper" | "addressId">>,
+): Promise<string> {
+  return await convex().mutation(api.resumes.create, {
+    title: input.title,
+    target: input.target,
+    template: input.template,
+    paper: input.paper,
+    addressId: input.addressId == null ? input.addressId : addressId(input.addressId),
+    picks: input.picks && picksArg(input.picks),
   });
 }
 
-export function deleteResume(id: string) {
-  update((s) => ({
-    ...s,
-    resumes: s.resumes.filter((r) => r.id !== id),
-    defaultResumeId: s.defaultResumeId === id ? null : s.defaultResumeId,
-  }));
+export type ResumePatch = Partial<Pick<Resume, "title" | "target" | "template" | "paper">> & {
+  addressId?: string | null;
+};
+
+export function updateResume(id: string, patch: ResumePatch) {
+  return convex().mutation(
+    api.resumes.update,
+    {
+      id: resumeId(id),
+      ...patch,
+      addressId: patch.addressId == null ? patch.addressId : addressId(patch.addressId),
+    },
+    { optimisticUpdate: (store) => patchResume(store, id, (r) => ({ ...r, ...patch })) },
+  );
+}
+
+export function setPicks(id: string, picks: Record<string, ResumePick>) {
+  return convex().mutation(
+    api.resumes.setPicks,
+    { id: resumeId(id), picks: picksArg(picks) },
+    { optimisticUpdate: (store) => patchResume(store, id, (r) => ({ ...r, picks })) },
+  );
+}
+
+export async function duplicateResume(id: string) {
+  await convex().mutation(api.resumes.duplicate, { id: resumeId(id) });
+}
+
+/** Delete a resume. Returns a function that undoes it. */
+export async function deleteResume(id: string): Promise<() => Promise<void>> {
+  const removed = await convex().mutation(api.resumes.remove, { id: resumeId(id) });
+  return async () => {
+    await convex().mutation(api.resumes.restore, { removed });
+  };
 }
 
 export function setDefaultResume(id: string | null) {
-  update((s) => ({ ...s, defaultResumeId: id }));
+  return convex().mutation(
+    api.resumes.setDefault,
+    { id: id === null ? null : resumeId(id) },
+    {
+      optimisticUpdate: (store) => {
+        const lib = store.getQuery(api.library.get, {});
+        if (lib?.profile) store.setQuery(api.library.get, {}, { ...lib, profile: { ...lib.profile, defaultResumeId: id as Id<"resumes"> | null } });
+      },
+    },
+  );
 }
 
-/* ---------- undo ---------- */
+/* ---------- account ---------- */
 
-export function snapshot(): AppState {
-  return read();
+export async function loadSampleData() {
+  await convex().mutation(api.account.loadSample, {});
 }
 
-export function restore(s: AppState) {
-  write(s);
-}
-
-export function clearLibrary() {
-  update((s) => ({ ...s, items: [], resumes: [], defaultResumeId: null }));
+export async function clearLibrary() {
+  await convex().mutation(api.account.clearLibrary, {});
 }

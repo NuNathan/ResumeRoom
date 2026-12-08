@@ -9,7 +9,7 @@ import { downloadResumePdf, pdfFilename } from "@/lib/download";
 import { formatMonth, formatRange, plural } from "@/lib/format";
 import { KINDS, LIBRARY_ORDER, hasBullets, itemTitle } from "@/lib/kinds";
 import { pickForJob, trimOnce, type PickResult } from "@/lib/pick";
-import { updateResume } from "@/lib/store";
+import { errorMessage, setPicks, updateResume, type ResumePatch } from "@/lib/store";
 import type { Item, ItemOf, Paper, Pick, Resume, Template } from "@/lib/types";
 import { useApp } from "./app-shell";
 import { ScaledSheet, type Fill } from "./resume-sheet";
@@ -54,7 +54,12 @@ function Composer({ resume }: { resume: Resume }) {
   const doc = useMemo(() => compose(state, resume), [state, resume]);
   const picks = resume.picks;
   const pickedCount = Object.keys(picks).length;
-  const set = (fn: (r: Resume) => Resume) => updateResume(resume.id, fn);
+  /** Writes apply instantly (optimistic) and sync in the background; say so if one fails. */
+  const report = (p: Promise<unknown>) =>
+    void p.catch((e) => toast(errorMessage(e, "Couldn't save that change. Check your connection.")));
+  const set = (patch: ResumePatch) => report(updateResume(resume.id, patch));
+  const setPicksWith = (fn: (picks: Resume["picks"]) => Resume["picks"]) =>
+    report(setPicks(resume.id, fn(latest.current.resume.picks)));
 
   /* ---------- AI ---------- */
   const fillRef = useRef(fill);
@@ -74,7 +79,7 @@ function Composer({ resume }: { resume: Resume }) {
       const result = pickForJob(all, r0.target.posting, r0.target.role);
       // Keep anything you picked yourself; replace earlier AI picks.
       const yours = Object.fromEntries(Object.entries(before).filter(([, p]) => p.by === "you"));
-      updateResume(r0.id, (r) => ({ ...r, picks: { ...result.picks, ...yours } }));
+      void setPicks(r0.id, { ...result.picks, ...yours }).catch((e) => toast(errorMessage(e, "Couldn't save the AI picks.")));
       setAi({ status: "done", result, before });
       setFitting(true);
     }, 750);
@@ -89,7 +94,7 @@ function Composer({ resume }: { resume: Resume }) {
       if (fillRef.current.fill <= 1.001) return setFitting(false);
       const next = trimOnce(all, r.picks, r.target.posting, r.target.role);
       if (!next) return setFitting(false);
-      updateResume(r.id, (x) => ({ ...x, picks: next }));
+      void setPicks(r.id, next).catch(() => setFitting(false));
     }, 140);
     return () => clearTimeout(t);
   }, [fitting, resume.picks]);
@@ -106,28 +111,28 @@ function Composer({ resume }: { resume: Resume }) {
 
   /* ---------- picking ---------- */
   function toggle(item: Item) {
-    set((r) => {
-      const next = { ...r.picks };
+    setPicksWith((picks) => {
+      const next = { ...picks };
       if (next[item.id]) delete next[item.id];
       else {
         if (item.kind === "summary")
           for (const i of items) if (i.kind === "summary") delete next[i.id];
         next[item.id] = { by: "you" };
       }
-      return { ...r, picks: next };
+      return next;
     });
   }
 
   function toggleBullet(item: Item, bulletId: string) {
     if (!hasBullets(item)) return;
-    set((r) => {
-      const p = r.picks[item.id];
-      if (!p) return r;
+    setPicksWith((picks) => {
+      const p = picks[item.id];
+      if (!p) return picks;
       const current = p.bullets ?? item.bullets.map((b) => b.id);
       const nextIds = current.includes(bulletId) ? current.filter((x) => x !== bulletId) : [...current, bulletId];
       const ordered = item.bullets.map((b) => b.id).filter((x) => nextIds.includes(x));
       const pick: Pick = { ...p, bullets: ordered.length === item.bullets.length ? undefined : ordered };
-      return { ...r, picks: { ...r.picks, [item.id]: pick } };
+      return { ...picks, [item.id]: pick };
     });
   }
 
@@ -163,7 +168,7 @@ function Composer({ resume }: { resume: Resume }) {
         <input
           id="resume-title"
           value={resume.title}
-          onChange={(e) => set((r) => ({ ...r, title: e.target.value }))}
+          onChange={(e) => set({ title: e.target.value })}
           className="display-semi min-w-0 flex-1 rounded-control border border-transparent bg-transparent px-2 py-1 text-xl hover:border-rule-strong focus-visible:border-pen focus-visible:bg-sheet focus-visible:outline-none"
         />
         <div className="flex items-center gap-5 max-md:w-full max-md:justify-between">
@@ -206,12 +211,12 @@ function Composer({ resume }: { resume: Resume }) {
             fitting={fitting}
             open={jobOpen}
             setOpen={setJobOpen}
-            onChange={(target) => set((r) => ({ ...r, target }))}
+            onChange={(target) => set({ target })}
             ai={ai}
             onRun={runAi}
             onUndo={() => {
               if (ai.status !== "done") return;
-              set((r) => ({ ...r, picks: ai.before }));
+              setPicksWith(() => ai.before);
               setAi({ status: "idle" });
               toast("Undid AI picks");
             }}
@@ -241,8 +246,8 @@ function Composer({ resume }: { resume: Resume }) {
                   className="font-semibold text-pen underline-offset-4 hover:underline"
                   onClick={() => {
                     const before = resume.picks;
-                    set((r) => ({ ...r, picks: {} }));
-                    toast("Cleared the page", { label: "Undo", run: () => set((r) => ({ ...r, picks: before })) });
+                    setPicksWith(() => ({}));
+                    toast("Cleared the page", { label: "Undo", run: () => setPicksWith(() => before) });
                   }}
                 >
                   Clear all
@@ -304,15 +309,15 @@ function Composer({ resume }: { resume: Resume }) {
                 label="Style"
                 value={resume.template}
                 options={(Object.keys(TEMPLATES) as Template[]).map((t) => ({ value: t, label: TEMPLATES[t].label }))}
-                onChange={(template) => set((r) => ({ ...r, template }))}
+                onChange={(template) => set({ template })}
               />
               <Segmented
                 label="Paper"
                 value={resume.paper}
                 options={(Object.keys(PAPER) as Paper[]).map((p) => ({ value: p, label: PAPER[p].label }))}
-                onChange={(paper) => set((r) => ({ ...r, paper }))}
+                onChange={(paper) => set({ paper })}
               />
-              <AddressPicker resume={resume} onChange={(addressId) => set((r) => ({ ...r, addressId }))} />
+              <AddressPicker resume={resume} onChange={(addressId) => set({ addressId })} />
             </div>
             <div className="max-h-[calc(100dvh-9.5rem)] overflow-y-auto overscroll-contain rounded-paper pb-2 [scrollbar-width:thin] max-lg:max-h-none">
               <ScaledSheet

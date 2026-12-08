@@ -126,13 +126,14 @@ export type Resume = {
   updatedAt: number;
 };
 
-export type Session = { name: string; email: string };
+/** How the signed-in person signs in. */
+export type Account = { email: string | null; signUpMethod: "emailPassword" | "google" | null };
 
 export type AppState = {
-  version: 1;
-  session: Session | null;
+  account: Account;
   profile: Profile;
   items: Item[];
+  /** Most recently edited first. */
   resumes: Resume[];
   /** Resume whose picks new hand-picked resumes start from. */
   defaultResumeId?: string | null;

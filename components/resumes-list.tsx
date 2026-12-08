@@ -6,7 +6,7 @@ import { Copy, Download, MoreHorizontal, Pin, PinOff, Plus, Trash2 } from "lucid
 import { compose } from "@/lib/compose";
 import { downloadResumePdf, pdfFilename } from "@/lib/download";
 import { plural, relativeTime } from "@/lib/format";
-import { deleteResume, duplicateResume, restore, setDefaultResume, snapshot } from "@/lib/store";
+import { deleteResume, duplicateResume, errorMessage, setDefaultResume } from "@/lib/store";
 import type { Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
 import { NewResumeDialog } from "./new-resume-dialog";
@@ -16,7 +16,7 @@ import { Button, IconButton, Menu, toast } from "./ui";
 export function ResumesList() {
   const state = useApp();
   const [open, setOpen] = useState(false);
-  const resumes = [...state.resumes].sort((a, b) => b.updatedAt - a.updatedAt);
+  const resumes = state.resumes;
 
   return (
     <div className="mx-auto max-w-[90rem] px-4 pt-8 pb-24 sm:px-6 lg:pt-12">
@@ -129,37 +129,41 @@ function ResumeTile({ resume }: { resume: Resume }) {
               ? {
                   label: "Stop using as default",
                   icon: <PinOff />,
-                  onSelect: () => {
-                    setDefaultResume(null);
-                    toast("New resumes will start from your recent work");
-                  },
+                  onSelect: () =>
+                    setDefaultResume(null)
+                      .then(() => toast("New resumes will start from your recent work"))
+                      .catch((e) => toast(errorMessage(e))),
                 }
               : {
                   label: "Use as default for new resumes",
                   icon: <Pin />,
-                  onSelect: () => {
-                    setDefaultResume(resume.id);
-                    toast(`New resumes you pick yourself will start from “${resume.title}”`);
-                  },
+                  onSelect: () =>
+                    setDefaultResume(resume.id)
+                      .then(() => toast(`New resumes you pick yourself will start from “${resume.title}”`))
+                      .catch((e) => toast(errorMessage(e))),
                 },
             {
               label: "Duplicate",
               icon: <Copy />,
-              onSelect: () => {
-                duplicateResume(resume.id);
-                toast(`Duplicated “${resume.title}”`);
-              },
+              onSelect: () =>
+                duplicateResume(resume.id)
+                  .then(() => toast(`Duplicated “${resume.title}”`))
+                  .catch((e) => toast(errorMessage(e, "Couldn't duplicate it. Try again."))),
             },
             "divider",
             {
               label: "Delete",
               icon: <Trash2 />,
               danger: true,
-              onSelect: () => {
-                const before = snapshot();
-                deleteResume(resume.id);
-                toast(`Deleted “${resume.title}”`, { label: "Undo", run: () => restore(before) });
-              },
+              onSelect: () =>
+                deleteResume(resume.id)
+                  .then((undo) =>
+                    toast(`Deleted “${resume.title}”`, {
+                      label: "Undo",
+                      run: () => void undo().catch((e) => toast(errorMessage(e, "Couldn't undo. Try again."))),
+                    }),
+                  )
+                  .catch((e) => toast(errorMessage(e, "Couldn't delete it. Try again."))),
             },
           ]}
         />

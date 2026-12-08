@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { KINDS, hasBullets } from "@/lib/kinds";
-import { saveItem } from "@/lib/store";
-import { uid } from "@/lib/format";
-import type { Bullet, Item, ItemKind } from "@/lib/types";
+import { errorMessage, saveItem } from "@/lib/store";
+import { plural, uid } from "@/lib/format";
+import type { Bullet, Item, ItemKind, Resume } from "@/lib/types";
 import { GroupSelect } from "./group-select";
+import { ResumeImpact, onResumesText } from "./resume-impact";
 import { Button, Dialog, Field, IconButton, cx, toast } from "./ui";
 
 type FieldDef = {
@@ -106,11 +107,14 @@ export function ItemEditor({
   item,
   isNew,
   groups,
+  usedOn,
   onClose,
 }: {
   item: Item | null;
   isNew: boolean;
   groups: string[];
+  /** Saved resumes that pick this item. Saving changes all of them. */
+  usedOn: Resume[];
   onClose: () => void;
 }) {
   return (
@@ -122,14 +126,28 @@ export function ItemEditor({
       title={item ? (isNew ? `Add ${KINDS[item.kind].noun}` : `Edit ${KINDS[item.kind].noun}`) : ""}
       description={item && isNew ? "Add everything now. You choose what goes on each resume later." : undefined}
     >
-      {item && <EditorForm key={item.id} item={item} isNew={isNew} groups={groups} onDone={onClose} />}
+      {item && <EditorForm key={item.id} item={item} isNew={isNew} groups={groups} usedOn={usedOn} onDone={onClose} />}
     </Dialog>
   );
 }
 
-function EditorForm({ item, isNew, groups, onDone }: { item: Item; isNew: boolean; groups: string[]; onDone: () => void }) {
+function EditorForm({
+  item,
+  isNew,
+  groups,
+  usedOn,
+  onDone,
+}: {
+  item: Item;
+  isNew: boolean;
+  groups: string[];
+  usedOn: Resume[];
+  onDone: () => void;
+}) {
   const [draft, setDraft] = useState<Draft>(() => structuredClone(item) as unknown as Draft);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const affected = isNew ? [] : usedOn;
   const [tagText, setTagText] = useState(item.tags.join(", "));
   const kind = item.kind;
   const fields = FIELDS[kind];
@@ -137,7 +155,7 @@ function EditorForm({ item, isNew, groups, onDone }: { item: Item; isNew: boolea
 
   const set = (key: string, value: unknown) => setDraft((d) => ({ ...d, [key]: value }));
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     const next: Record<string, string> = {};
     for (const f of fields) {
@@ -162,14 +180,34 @@ function EditorForm({ item, isNew, groups, onDone }: { item: Item; isNew: boolea
     if (clean.bullets) clean.bullets = clean.bullets.filter((b) => b.text.trim());
     for (const k of Object.keys(clean)) if (clean[k] === "" && k !== "end") delete clean[k];
     if (clean.end === "") clean.end = undefined;
-    saveItem(clean as unknown as Item);
-    toast(isNew ? `Added to ${KINDS[kind].label.toLowerCase()}` : "Saved changes");
-    onDone();
+    setSaving(true);
+    try {
+      await saveItem(clean as unknown as Item, isNew ? undefined : item);
+      toast(
+        isNew
+          ? `Added to ${KINDS[kind].label.toLowerCase()}`
+          : affected.length
+            ? `Saved and updated ${plural(affected.length, "resume")}`
+            : "Saved changes",
+      );
+      onDone();
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't save. Check your connection and try again."));
+      setSaving(false);
+    }
   }
 
   return (
     <form onSubmit={submit} noValidate className="flex min-h-full flex-col">
       <div className="grid flex-1 grid-cols-2 content-start gap-x-4 gap-y-5">
+        {affected.length > 0 && (
+          <div className="col-span-2">
+            <ResumeImpact resumes={affected}>
+              {onResumesText(affected)} Your changes will show up on {affected.length === 1 ? "it" : "all of them"} as soon as
+              you save.
+            </ResumeImpact>
+          </div>
+        )}
         {fields.map((f) => (
           <Field key={f.key} label={f.label} hint={f.hint} error={errors[f.key]} className={f.half ? "col-span-2 sm:col-span-1" : "col-span-2"}>
             {(p) => {
@@ -222,8 +260,14 @@ function EditorForm({ item, isNew, groups, onDone }: { item: Item; isNew: boolea
 
       <div className="sticky bottom-0 -mx-6 mt-8 -mb-6 flex justify-end gap-2 border-t border-rule bg-sheet px-6 py-4">
         <Button onClick={onDone}>Cancel</Button>
-        <Button type="submit" variant="primary">
-          {isNew ? `Add ${KINDS[kind].noun}` : "Save changes"}
+        <Button type="submit" variant="primary" disabled={saving}>
+          {saving
+            ? "Saving…"
+            : isNew
+              ? `Add ${KINDS[kind].noun}`
+              : affected.length
+                ? `Save and update ${plural(affected.length, "resume")}`
+                : "Save changes"}
         </Button>
       </div>
     </form>
