@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PAPER, type Composed, type Entry } from "@/lib/compose";
+import type { LetterDoc } from "@/lib/letter";
 import type { Paper, Template } from "@/lib/types";
 import { cx } from "./ui";
 
@@ -24,20 +25,7 @@ export function ResumeSheet({
   return (
     <article className="sheet" data-template={template} data-paper={paper}>
       <div ref={contentRef}>
-        <header>
-          <h1>{doc.name || "Your name"}</h1>
-          {doc.headline && <p className="s-headline">{doc.headline}</p>}
-          {doc.contact.length > 0 && (
-            <p className="s-contact">
-              {doc.contact.map((c, i) => (
-                <Fragment key={c}>
-                  {i > 0 && <span className="s-sep">{"\u2002|\u2002"}</span>}
-                  <span>{c}</span>
-                </Fragment>
-              ))}
-            </p>
-          )}
-        </header>
+        <SheetHeader name={doc.name} contact={doc.contact} />
         {doc.summary && <p className="s-summary">{doc.summary}</p>}
         {doc.sections.map((s) => (
           <section key={s.key}>
@@ -63,6 +51,64 @@ export function ResumeSheet({
             {emptyHint}
           </p>
         )}
+      </div>
+    </article>
+  );
+}
+
+function SheetHeader({ name, contact }: { name: string; contact: string[] }) {
+  return (
+    <header>
+      <h1>{name || "Your name"}</h1>
+      {contact.length > 0 && (
+        <p className="s-contact">
+          {contact.map((c, i) => (
+            <Fragment key={c}>
+              {i > 0 && <span className="s-sep">{"\u2002|\u2002"}</span>}
+              <span>{c}</span>
+            </Fragment>
+          ))}
+        </p>
+      )}
+    </header>
+  );
+}
+
+/** A cover letter on the page, in the same style as the resume it goes with. */
+export function LetterSheet({
+  letter,
+  template,
+  paper,
+  contentRef,
+}: {
+  letter: LetterDoc;
+  template: Template;
+  paper: Paper;
+  contentRef?: React.Ref<HTMLDivElement>;
+}) {
+  return (
+    <article className="sheet" data-kind="letter" data-template={template} data-paper={paper}>
+      <div ref={contentRef}>
+        <SheetHeader name={letter.name} contact={letter.contact} />
+        <p className="l-date">{letter.date}</p>
+        {letter.to.length > 0 && (
+          <p className="l-to">
+            {letter.to.map((l, i) => (
+              <Fragment key={i}>
+                {i > 0 && <br />}
+                {l}
+              </Fragment>
+            ))}
+          </p>
+        )}
+        {letter.greeting && <p className="l-greeting">{letter.greeting}</p>}
+        <div className="l-body">
+          {letter.paragraphs.map((p, i) => (
+            <p key={i}>{p}</p>
+          ))}
+        </div>
+        {letter.closing && <p className="l-closing">{letter.closing}</p>}
+        <p className="l-signature">{letter.signature}</p>
       </div>
     </article>
   );
@@ -98,6 +144,7 @@ export type Fill = { pages: number; fill: number };
  */
 export function ScaledSheet({
   doc,
+  letter,
   template,
   paper,
   onMeasure,
@@ -105,7 +152,9 @@ export function ScaledSheet({
   className,
   emptyHint,
 }: {
-  doc: Composed;
+  doc?: Composed;
+  /** Show this cover letter instead of a resume. */
+  letter?: LetterDoc;
   template: Template;
   paper: Paper;
   onMeasure?: (f: Fill) => void;
@@ -126,6 +175,7 @@ export function ScaledSheet({
   const pageW = PAPER[paper].widthPt * PX_PER_PT;
   const pageH = PAPER[paper].heightPt * PX_PER_PT;
   const scale = width ? width / pageW : 0;
+  const kind = letter ? "letter" : "resume";
 
   useLayoutEffect(() => {
     const w = wrap.current;
@@ -148,7 +198,8 @@ export function ScaledSheet({
     const ro = new ResizeObserver(measure);
     ro.observe(c);
     return () => ro.disconnect();
-  }, [template, paper]);
+    // A different sheet means a different element to watch.
+  }, [template, paper, kind]);
 
   const usable = pageH - padY * 2;
   const pages = contentH && usable > 0 ? Math.max(1, Math.ceil((contentH - 1) / usable)) : 1;
@@ -166,7 +217,11 @@ export function ScaledSheet({
         className="absolute top-0 left-0 origin-top-left overflow-hidden rounded-paper shadow-paper"
         style={{ width: pageW, height: totalH, transform: `scale(${scale})`, visibility: scale ? "visible" : "hidden" }}
       >
-        <ResumeSheet doc={doc} template={template} paper={paper} contentRef={content} emptyHint={emptyHint} />
+        {letter ? (
+          <LetterSheet letter={letter} template={template} paper={paper} contentRef={content} />
+        ) : (
+          doc && <ResumeSheet doc={doc} template={template} paper={paper} contentRef={content} emptyHint={emptyHint} />
+        )}
         {!clip &&
           Array.from({ length: pages - 1 }, (_, i) => (
             <div

@@ -1,18 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { compose, defaultAddress, resumeAddress } from "@/lib/compose";
+import { compose } from "@/lib/compose";
 import { achievement, certification, education, experience, link, profile, project, resumeOf, skill, summary } from "../helpers/items";
 
-const home = { id: "a1", label: "Home", text: "Portland, OR" };
-const work = { id: "a2", label: "", text: "Seattle, WA" };
-
 describe("the header", () => {
-  test("has your name, headline, contact details and picked links", () => {
+  test("has your name, contact details and picked links, and no headline", () => {
     const gh = link("GitHub", "https://github.com/alex/");
     const items = [gh, link("Unpicked", "https://x.dev")];
-    const doc = compose({ profile: profile({ addresses: [home] }), items }, resumeOf([gh]));
+    const doc = compose({ profile: profile(), items }, resumeOf([gh]));
     expect(doc.name).toBe("Alex Kim");
-    expect(doc.headline).toBe("Engineer");
-    expect(doc.contact).toEqual(["alex@example.com", "555-0100", "Portland, OR", "github.com/alex"]);
+    expect(doc).not.toHaveProperty("headline");
+    expect(doc.contact).toEqual(["alex@example.com", "555-0100", "github.com/alex"]);
   });
 
   test("leaves out empty contact details", () => {
@@ -27,27 +24,26 @@ describe("the header", () => {
   });
 });
 
-describe("addresses", () => {
-  const p = profile({ addresses: [home, work], defaultAddressId: "a2" });
-  test("a resume uses its own address, else your default, else none when set to null", () => {
-    expect(resumeAddress(p, { addressId: "a1" })).toBe(home);
-    expect(resumeAddress(p, { addressId: undefined })).toBe(work);
-    expect(resumeAddress(p, { addressId: null })).toBeUndefined();
-    expect(resumeAddress(p, { addressId: "deleted" })).toBe(work);
-  });
-  test("the default is the first one when none is marked", () => {
-    expect(defaultAddress(profile({ addresses: [home, work] }))).toBe(home);
-    expect(defaultAddress(profile())).toBeUndefined();
-  });
-});
-
 describe("sections", () => {
-  test("only picked items appear, in the resume's section order", () => {
-    const items = [skill("Go"), education(), experience(), project(), certification(), achievement(), experience({ role: "Unpicked" })];
-    const doc = compose({ profile: profile(), items }, resumeOf(items.slice(0, 6)));
-    expect(doc.sections.map((s) => s.key)).toEqual(["experience", "project", "skill", "education", "certification", "achievement"]);
-    const exp = doc.sections[0];
+  const items = [skill("Go"), education(), experience(), project(), certification(), achievement(), experience({ role: "Unpicked" })];
+  const picked = items.slice(0, 6);
+  const keys = (sections?: Parameters<typeof resumeOf>[1]) =>
+    compose({ profile: profile(), items }, resumeOf(picked, sections)).sections.map((s) => s.key);
+
+  test("only picked items appear, skills, education, experience and projects first by default", () => {
+    expect(keys()).toEqual(["skill", "education", "experience", "project", "certification", "achievement"]);
+    const doc = compose({ profile: profile(), items }, resumeOf(picked));
+    const exp = doc.sections.find((s) => s.key === "experience")!;
     expect(exp.type === "entries" && exp.entries.map((e) => e.primary)).toEqual(["Engineer"]);
+  });
+
+  test("follow the resume's own order", () => {
+    const sections = ["achievement", "project", "experience", "certification", "education", "skill", "volunteering"] as const;
+    expect(keys({ sections: [...sections] })).toEqual(["achievement", "project", "experience", "certification", "education", "skill"]);
+  });
+
+  test("sections a saved order leaves out still print, after the ones it names", () => {
+    expect(keys({ sections: ["project"] })).toEqual(["project", "skill", "education", "experience", "certification", "achievement"]);
   });
 
   test("entries are newest first, with current roles on top", () => {

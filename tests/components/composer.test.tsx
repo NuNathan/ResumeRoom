@@ -5,6 +5,7 @@ import { ComposerRoute } from "@/components/composer";
 import * as store from "@/lib/store";
 import type { AppState, Resume } from "@/lib/types";
 import { router, search } from "../helpers/dom-setup";
+import { SECTION_ORDER } from "@/lib/kinds";
 import { appState, education, experience, profile, resumeOf, skill, summary } from "../helpers/items";
 import { renderWithApp, toastAction } from "../helpers/render";
 
@@ -39,7 +40,7 @@ async function setup(resume: Partial<Resume> = {}, state: Partial<AppState> = {}
   });
   const s = appState(items, {
     resumes: [r],
-    profile: profile({ addresses: [{ id: "home", label: "Home", text: "Portland, OR" }, { id: "work", label: "", text: "Seattle, WA" }] }),
+    profile: profile(),
     ...state,
   });
   const view = await renderWithApp(<ComposerRoute params={Promise.resolve({ id: r.id })} />, s);
@@ -65,14 +66,10 @@ describe("settings write only what changed", () => {
     expect(updateResume).toHaveBeenCalledExactlyOnceWith(r.id, { template: "modern" });
   });
 
-  test("address, or none", async () => {
-    const { r, user } = await setup();
-    const select = await screen.findByRole("combobox", { name: /Address/ });
-    expect((select as HTMLSelectElement).value).toBe("home"); // the default
-    await user.selectOptions(select, "work");
-    expect(updateResume).toHaveBeenLastCalledWith(r.id, { addressId: "work" });
-    await user.selectOptions(select, "none");
-    expect(updateResume).toHaveBeenLastCalledWith(r.id, { addressId: null });
+  test("there's no address setting any more", async () => {
+    await setup();
+    await screen.findByRole("radio", { name: "A4" });
+    expect(screen.queryByRole("combobox", { name: /Address/ })).toBeNull();
   });
 
   test("title, as you type", async () => {
@@ -96,6 +93,70 @@ describe("settings write only what changed", () => {
     const { user } = await setup();
     await user.click(await screen.findByRole("radio", { name: "A4" }));
     expect(await screen.findByText("That no longer exists.")).toBeTruthy();
+  });
+});
+
+describe("section order", () => {
+  /** Section headings in the list on the left, and on the page preview. */
+  const listed = () =>
+    screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent?.match(/^(Summaries|Skills|Education|Experience|Links)/)?.[0]);
+  const printed = () =>
+    screen
+      .getAllByRole("heading", { level: 2, hidden: true }) // the page stays hidden until it has measured itself
+      .map((h) => h.textContent)
+      .filter((t) => ["Skills", "Education", "Experience"].includes(t ?? ""));
+
+  test("starts with skills, then education, then experience; the summary stays on top", async () => {
+    await setup();
+    await screen.findByRole("button", { name: "Move Experience" });
+    expect(listed()).toEqual(["Summaries", "Skills", "Education", "Experience"]);
+    expect(printed()).toEqual(["Skills", "Experience"]); // only what's picked prints
+    expect(screen.queryByRole("button", { name: "Default order" })).toBeNull();
+  });
+
+  test("the list and the page follow the resume's own order", async () => {
+    await setup({ sections: ["experience", "education", "skill"] });
+    await screen.findByRole("button", { name: "Move Experience" });
+    expect(listed()).toEqual(["Summaries", "Experience", "Education", "Skills"]);
+    expect(printed()).toEqual(["Experience", "Skills"]);
+  });
+
+  test("moving a section saves the whole order on the resume", async () => {
+    const { r, user } = await setup();
+    (await screen.findByRole("button", { name: "Move Experience" })).focus();
+    await user.keyboard("{ArrowUp}");
+    // Sections with nothing in the library aren't listed; each stays after the one it followed.
+    expect(updateResume).toHaveBeenCalledExactlyOnceWith(r.id, {
+      sections: ["skill", "experience", "project", "certification", "achievement", "volunteering", "education"],
+    });
+  });
+
+  test("with only picked items showing, hidden sections keep their place", async () => {
+    const { user } = await setup();
+    await user.click(await screen.findByRole("checkbox", { name: "Only picked" }));
+    expect(listed()).toEqual(["Skills", "Experience"]);
+    screen.getByRole("button", { name: "Move Experience" }).focus();
+    await user.keyboard("{ArrowUp}");
+    const { sections } = updateResume.mock.lastCall![1];
+    expect(sections!.indexOf("education")).toBe(sections!.indexOf("skill") + 1);
+    expect(sections![0]).toBe("experience");
+  });
+
+  test("Default order puts it back, with undo", async () => {
+    const custom = ["experience", "skill"] as const;
+    const { r, user } = await setup({ sections: [...custom] });
+    await user.click(await screen.findByRole("button", { name: "Default order" }));
+    expect(updateResume).toHaveBeenLastCalledWith(r.id, { sections: SECTION_ORDER });
+    await user.click(await toastAction("Sections back in the default order"));
+    expect(updateResume).toHaveBeenLastCalledWith(r.id, { sections: [...custom] });
+  });
+
+  test("sections fold, so long ones are out of the way", async () => {
+    const { user } = await setup();
+    const toggle = within(await screen.findByRole("heading", { name: /Experience/ })).getByRole("button");
+    await user.click(toggle);
+    expect(screen.queryByRole("button", { name: /Web Developer/ })).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 });
 

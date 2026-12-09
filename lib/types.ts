@@ -82,22 +82,25 @@ export type ItemKind = Item["kind"];
 
 export type ItemOf<K extends ItemKind> = Extract<Item, { kind: K }>;
 
-export type Address = {
-  id: string;
-  /** Only you see this, e.g. "Mom's place". Optional. */
-  label: string;
-  /** What prints on the resume: a city and state, or a full street address. */
-  text: string;
-};
+/** Kinds that print as their own section, rather than in the header. */
+export type SectionKind = Exclude<ItemKind, "summary" | "link">;
 
 export type Profile = {
   name: string;
-  headline: string;
   email: string;
   phone: string;
-  addresses: Address[];
-  /** The address new resumes use. Falls back to the first one. */
-  defaultAddressId?: string;
+};
+
+/** A cover letter for one job application. The date prints as the day it's shown or downloaded. */
+export type CoverLetter = {
+  /** Who it's addressed to, one line each: a name, a team, the company. Optional. */
+  to: string;
+  /** "Dear Hiring Manager," */
+  greeting: string;
+  /** Paragraphs, separated by blank lines. */
+  body: string;
+  /** "Sincerely," Your name prints under it. */
+  closing: string;
 };
 
 export type PickedBy = "you" | "ai";
@@ -120,8 +123,13 @@ export type Resume = {
   picks: Record<string, Pick>;
   template: Template;
   paper: Paper;
-  /** Which of your addresses prints on this resume. Undefined: your default. Null: none. */
-  addressId?: string | null;
+  /**
+   * The order its sections print in. Undefined, or missing some, follows SECTION_ORDER.
+   * Summary and links aren't sections: they print in the header.
+   */
+  sections?: SectionKind[];
+  /** The cover letter for this application, if one's been started. */
+  letter?: CoverLetter;
   createdAt: number;
   updatedAt: number;
 };

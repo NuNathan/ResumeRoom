@@ -7,7 +7,7 @@ import type { OptimisticLocalStore } from "convex/browser";
 import type { FunctionArgs } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { AppState, Item, Pick as ResumePick, Profile, Resume } from "./types";
+import type { AppState, CoverLetter, Item, Pick as ResumePick, Profile, Resume } from "./types";
 
 /**
  * The app's data, backed by Convex. The app shell loads the library and resumes and
@@ -54,7 +54,6 @@ function convex(): ConvexReactClient {
 const itemId = (id: string) => id as Id<"items">;
 const resumeId = (id: string) => id as Id<"resumes">;
 const bulletId = (id: string) => id as Id<"bullets">;
-const addressId = (id: string) => id as Id<"addresses">;
 
 /** Errors thrown with ConvexError carry a message meant for people. */
 export function errorMessage(e: unknown, fallback = "Something went wrong. Try again."): string {
@@ -68,19 +67,11 @@ export async function ensureProfile(name?: string) {
   await convex().mutation(api.account.ensureProfile, { name });
 }
 
-export async function updateProfile(profile: Profile, existingAddressIds: Set<string>) {
-  const defaultId = profile.defaultAddressId ?? profile.addresses[0]?.id;
+export async function updateProfile(profile: Profile) {
   await convex().mutation(api.account.saveProfile, {
     name: profile.name,
-    headline: profile.headline,
     email: profile.email,
     phone: profile.phone,
-    addresses: profile.addresses.map((a) => ({
-      id: existingAddressIds.has(a.id) ? addressId(a.id) : null,
-      label: a.label,
-      text: a.text,
-      isDefault: a.id === defaultId,
-    })),
   });
 }
 
@@ -155,31 +146,35 @@ function patchResume(store: OptimisticLocalStore, id: string, fn: (r: Resume) =>
 }
 
 export async function createResume(
-  input: Pick<Resume, "title" | "target"> & Partial<Pick<Resume, "picks" | "template" | "paper" | "addressId">>,
+  input: Pick<Resume, "title" | "target"> & Partial<Pick<Resume, "picks" | "template" | "paper" | "sections">>,
 ): Promise<string> {
   return await convex().mutation(api.resumes.create, {
     title: input.title,
     target: input.target,
     template: input.template,
     paper: input.paper,
-    addressId: input.addressId == null ? input.addressId : addressId(input.addressId),
+    sections: input.sections,
     picks: input.picks && picksArg(input.picks),
   });
 }
 
-export type ResumePatch = Partial<Pick<Resume, "title" | "target" | "template" | "paper">> & {
-  addressId?: string | null;
+export type ResumePatch = Partial<Pick<Resume, "title" | "target" | "template" | "paper" | "sections">> & {
+  /** A cover letter, or null to remove it. */
+  letter?: CoverLetter | null;
 };
 
 export function updateResume(id: string, patch: ResumePatch) {
   return convex().mutation(
     api.resumes.update,
+    { id: resumeId(id), ...patch },
     {
-      id: resumeId(id),
-      ...patch,
-      addressId: patch.addressId == null ? patch.addressId : addressId(patch.addressId),
+      optimisticUpdate: (store) =>
+        patchResume(store, id, (r) => {
+          const next = { ...r, ...patch };
+          if (patch.letter === null) delete next.letter;
+          return next as Resume;
+        }),
     },
-    { optimisticUpdate: (store) => patchResume(store, id, (r) => ({ ...r, ...patch })) },
   );
 }
 

@@ -10,7 +10,7 @@ import { BULLET_KINDS, type ItemData, type PicksArg } from "./validators";
  */
 
 /** Read bounds. A personal library stays well under these. */
-export const LIMITS = { items: 1000, bullets: 5000, addresses: 50, resumes: 300, picks: 8000, bulletsPerItem: 100 };
+export const LIMITS = { items: 1000, bullets: 5000, resumes: 300, picks: 8000, bulletsPerItem: 100 };
 
 export async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Id<"users">> {
   const userId = await getAuthUserId(ctx);
@@ -18,7 +18,7 @@ export async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Id<"user
   return userId;
 }
 
-type Owned = TableNames & ("profiles" | "addresses" | "items" | "bullets" | "resumes" | "picks");
+type Owned = TableNames & ("profiles" | "items" | "bullets" | "resumes" | "picks");
 
 /** Load a document the user owns, or throw. Same error either way, so ids can't be probed. */
 export async function getOwned<T extends Owned>(

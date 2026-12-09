@@ -1,6 +1,17 @@
 import { describe, expect, test } from "vitest";
-import { KINDS, LIBRARY_ORDER, RESUME_ORDER, hasBullets, itemText, itemTitle } from "@/lib/kinds";
-import type { ItemKind } from "@/lib/types";
+import {
+  KINDS,
+  LIBRARY_ORDER,
+  SECTION_ORDER,
+  hasBullets,
+  isSectionKind,
+  itemText,
+  itemTitle,
+  mergeOrder,
+  move,
+  sectionOrder,
+} from "@/lib/kinds";
+import type { ItemKind, SectionKind } from "@/lib/types";
 import { achievement, certification, education, experience, link, project, skill, summary, volunteering } from "../helpers/items";
 
 test("every kind has a label and appears in the library", () => {
@@ -10,9 +21,80 @@ test("every kind has a label and appears in the library", () => {
 });
 
 test("the resume shows every kind except summaries and links, which go in the header", () => {
-  expect(RESUME_ORDER).not.toContain("summary");
-  expect(RESUME_ORDER).not.toContain("link");
-  expect(RESUME_ORDER).toHaveLength(LIBRARY_ORDER.length - 2);
+  expect(SECTION_ORDER).not.toContain("summary");
+  expect(SECTION_ORDER).not.toContain("link");
+  expect(SECTION_ORDER).toHaveLength(LIBRARY_ORDER.length - 2);
+  expect(isSectionKind("skill")).toBe(true);
+  expect(isSectionKind("summary")).toBe(false);
+});
+
+test("the default order is skills, education, experience, projects, then the rest", () => {
+  expect(SECTION_ORDER.slice(0, 4)).toEqual(["skill", "education", "experience", "project"]);
+});
+
+describe("sectionOrder", () => {
+  test("no saved order is the default order", () => {
+    expect(sectionOrder({})).toEqual(SECTION_ORDER);
+    expect(sectionOrder({ sections: [] })).toEqual(SECTION_ORDER);
+  });
+
+  test("keeps a saved order, and adds anything it leaves out in the default order", () => {
+    expect(sectionOrder({ sections: ["project", "skill"] })).toEqual([
+      "project",
+      "skill",
+      "education",
+      "experience",
+      "certification",
+      "achievement",
+      "volunteering",
+    ]);
+  });
+
+  test("drops repeats and kinds that aren't sections", () => {
+    const messy = ["experience", "experience", "summary", "link", "nonsense"] as unknown as SectionKind[];
+    const order = sectionOrder({ sections: messy });
+    expect(order[0]).toBe("experience");
+    expect([...order].sort()).toEqual([...SECTION_ORDER].sort());
+  });
+});
+
+describe("mergeOrder", () => {
+  const order: SectionKind[] = ["skill", "education", "experience", "project", "certification", "achievement", "volunteering"];
+
+  test("with every section on screen, the new order is the order on screen", () => {
+    const shown = move(order, 0, 3);
+    expect(mergeOrder(order, shown)).toEqual(shown);
+  });
+
+  test("hidden sections stay just after the section they followed", () => {
+    // Education, certifications and volunteering are hidden; move projects to the top.
+    // Certifications followed projects, so they go with them.
+    const shown: SectionKind[] = ["project", "skill", "experience", "achievement"];
+    expect(mergeOrder(order, shown)).toEqual([
+      "project",
+      "certification",
+      "skill",
+      "education",
+      "experience",
+      "achievement",
+      "volunteering",
+    ]);
+  });
+
+  test("a hidden section at the very top stays at the top", () => {
+    const shown: SectionKind[] = ["project", "experience"];
+    const merged = mergeOrder(["volunteering", "experience", "project"], shown);
+    expect(merged).toEqual(["volunteering", "project", "experience"]);
+  });
+});
+
+describe("move", () => {
+  test("moves one item and leaves the original alone", () => {
+    const list = ["a", "b", "c", "d"];
+    expect(move(list, 0, 2)).toEqual(["b", "c", "a", "d"]);
+    expect(move(list, 3, 0)).toEqual(["d", "a", "b", "c"]);
+    expect(list).toEqual(["a", "b", "c", "d"]);
+  });
 });
 
 describe("itemTitle", () => {

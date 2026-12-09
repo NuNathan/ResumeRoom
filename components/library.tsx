@@ -5,7 +5,6 @@ import {
   ExternalLink,
   FileUp,
   Mail,
-  MapPin,
   MoreHorizontal,
   Pencil,
   Phone,
@@ -15,7 +14,6 @@ import {
   X,
 } from "lucide-react";
 import { KINDS, LIBRARY_ORDER, itemText, itemTitle } from "@/lib/kinds";
-import { defaultAddress } from "@/lib/compose";
 import { formatMonth, formatRange, plural, stripProtocol } from "@/lib/format";
 import { addItems, deleteItem, duplicateItem, errorMessage, loadSampleData } from "@/lib/store";
 import type { Item, ItemKind, ItemOf, Resume } from "@/lib/types";
@@ -81,18 +79,9 @@ export function Library() {
       <header className="flex flex-wrap items-end gap-x-8 gap-y-4">
         <div className="min-w-0 flex-1">
           <h1 className="display text-4xl sm:text-5xl">{profile.name || "Your name"}</h1>
-          <p className="mt-2 text-lg text-ink-2">{profile.headline || "Add a headline, like “Product designer”"}</p>
           <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-2">
             {profile.email && <Contact icon={<Mail />}>{profile.email}</Contact>}
             {profile.phone && <Contact icon={<Phone />}>{profile.phone}</Contact>}
-            {defaultAddress(profile) && (
-              <Contact icon={<MapPin />}>
-                {defaultAddress(profile)!.text}
-                {profile.addresses.length > 1 && (
-                  <span className="text-ink-3"> and {plural(profile.addresses.length - 1, "other address", "other addresses")}</span>
-                )}
-              </Contact>
-            )}
             <li>
               <button onClick={() => setProfileOpen(true)} className="font-semibold text-pen underline-offset-4 hover:underline">
                 Edit details

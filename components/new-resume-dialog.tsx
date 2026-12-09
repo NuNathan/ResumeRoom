@@ -34,12 +34,10 @@ function NewResumeForm() {
   async function go(mode: "ai" | "manual" | "blank") {
     if (busy) return;
     if (!role.trim()) return setError("Add the job title you're applying for.");
-    const start =
-      mode !== "manual"
-        ? {}
-        : base
-          ? { picks: copyPicks(items, base.picks), template: base.template, paper: base.paper, addressId: base.addressId }
-          : { picks: baselinePicks(items) };
+    // Every new resume is laid out like your default one; "Choose myself" also starts with its picks.
+    const layout = base ? { template: base.template, paper: base.paper, sections: base.sections } : {};
+    const picks = mode !== "manual" ? {} : { picks: base ? copyPicks(items, base.picks) : baselinePicks(items) };
+    const start = { ...layout, ...picks };
     setBusy(true);
     try {
       const id = await createResume({
@@ -85,7 +83,7 @@ function NewResumeForm() {
           title="Choose myself"
           body={
             base
-              ? `Starts from your default resume, “${base.title}”. Change anything.`
+              ? `Starts from your default resume, “${base.title}”: its picks, style and section order. Change anything.`
               : "Starts with your recent jobs, education, links and core skills picked. Change anything."
           }
           onClick={() => go("manual")}

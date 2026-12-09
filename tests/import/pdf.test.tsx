@@ -44,7 +44,7 @@ describe("a resume made by this app comes back as the same library", () => {
   ])("%s template on %s paper", async (template, paper) => {
     const { items, contact } = await importPdf(<ResumePdf doc={doc} template={template} paper={paper} />);
 
-    expect(contact).toEqual({ name: "Jordan Reyes", headline: "Frontend engineer", email: "jordan.reyes@example.com", phone: "(503) 555-0148", location: "Portland, OR" });
+    expect(contact).toEqual({ name: "Jordan Reyes", email: "jordan.reyes@example.com", phone: "(503) 555-0148" });
     expect(items.find((i) => i.kind === "summary")).toMatchObject({ text: expect.stringMatching(/^Frontend engineer with seven years/) });
 
     const back = new Map(items.map((i) => [`${i.kind}:${itemTitle(i).toLowerCase()}`, i]));

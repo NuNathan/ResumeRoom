@@ -1,5 +1,6 @@
 import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { Composed, Entry } from "@/lib/compose";
+import type { LetterDoc } from "@/lib/letter";
 import type { Paper, Template } from "@/lib/types";
 
 let registered = false;
@@ -31,10 +32,11 @@ function registerFonts() {
 }
 
 /** Mirrors the `.sheet` styles in globals.css. Keep the two in step. */
-function styles(template: Template) {
+function styles(template: Template, kind: "resume" | "letter" = "resume") {
   const compact = template === "compact";
   const modern = template === "modern";
-  const body = compact ? 8.75 : 9.75;
+  const letter = kind === "letter";
+  const body = (compact ? 8.75 : 9.75) + (letter ? 1 : 0);
   const gap = compact ? 8 : 11;
   const ink = "#1d1d1f";
   const soft = "#3b3b40";
@@ -45,7 +47,7 @@ function styles(template: Template) {
       paddingHorizontal: compact ? 38 : 46,
       fontFamily: template === "classic" ? "Resume Serif" : "Resume Sans",
       fontSize: body,
-      lineHeight: compact ? 1.32 : 1.36,
+      lineHeight: letter ? (compact ? 1.4 : 1.45) : compact ? 1.32 : 1.36,
       color: ink,
       // Ligatures (fi, fl) break copy-paste and ATS text extraction: "fixed" comes out as "fxed".
       fontFeatureSettings: { liga: false, clig: false },
@@ -56,7 +58,6 @@ function styles(template: Template) {
       fontWeight: modern || compact ? 700 : 600,
       lineHeight: 1.1,
     },
-    headline: { fontSize: body * 1.1, marginTop: 2, color: soft },
     contact: { marginTop: 4, color: soft, fontSize: body * 0.95 },
     summary: { marginTop: gap },
     section: { marginTop: gap },
@@ -78,7 +79,45 @@ function styles(template: Template) {
     bulletRow: { flexDirection: "row", paddingLeft: 3 },
     dot: { width: 9, fontSize: body * 0.85 },
     bulletText: { flex: 1 },
+    // Cover letters. Mirrors the .l-* styles in globals.css.
+    date: { marginTop: 22 },
+    to: { marginTop: 12 },
+    greeting: { marginTop: 14 },
+    paragraph: { marginTop: 9 },
+    closing: { marginTop: 14 },
+    signature: { marginTop: 26 },
   });
+}
+
+export function LetterPdf({ letter, template, paper }: { letter: LetterDoc; template: Template; paper: Paper }) {
+  registerFonts();
+  const s = styles(template, "letter");
+  return (
+    <Document title={`${letter.name} cover letter`} author={letter.name} creator="Longlist" producer="Longlist">
+      <Page size={paper === "a4" ? "A4" : "LETTER"} style={s.page}>
+        <View style={s.header}>
+          <Text style={s.name}>{letter.name}</Text>
+          {letter.contact.length > 0 && <Text style={s.contact}>{letter.contact.join("  |  ")}</Text>}
+        </View>
+        <Text style={s.date}>{letter.date}</Text>
+        {letter.to.length > 0 && <Text style={s.to}>{letter.to.join("\n")}</Text>}
+        {letter.greeting ? <Text style={s.greeting}>{letter.greeting}</Text> : null}
+        {letter.paragraphs.map((p, i) => (
+          <Text key={i} style={s.paragraph}>
+            {p}
+          </Text>
+        ))}
+        {letter.closing ? (
+          <View wrap={false}>
+            <Text style={s.closing}>{letter.closing}</Text>
+            <Text style={s.signature}>{letter.signature}</Text>
+          </View>
+        ) : (
+          <Text style={s.signature}>{letter.signature}</Text>
+        )}
+      </Page>
+    </Document>
+  );
 }
 
 export function ResumePdf({ doc, template, paper }: { doc: Composed; template: Template; paper: Paper }) {
@@ -90,7 +129,6 @@ export function ResumePdf({ doc, template, paper }: { doc: Composed; template: T
       <Page size={paper === "a4" ? "A4" : "LETTER"} style={s.page}>
         <View style={s.header}>
           <Text style={s.name}>{doc.name}</Text>
-          {doc.headline ? <Text style={s.headline}>{doc.headline}</Text> : null}
           {doc.contact.length > 0 && <Text style={s.contact}>{doc.contact.join("  |  ")}</Text>}
         </View>
         {doc.summary ? <Text style={s.summary}>{doc.summary}</Text> : null}

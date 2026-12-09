@@ -54,31 +54,22 @@ describe("one person can't reach another's data", () => {
     await expect(bob.mutation(api.resumes.setPicks, { id: bobs, picks: [{ itemId: id, by: "you" }] })).rejects.toThrow(NOT_YOURS);
   });
 
-  test("someone else's address can't go on your resume or into your profile", async () => {
+  test("someone else's cover letter can't be read or changed", async () => {
     const { alice, bob } = await twoPeople();
-    await alice.mutation(api.account.saveProfile, {
-      name: "Alice",
-      headline: "",
-      email: "",
-      phone: "",
-      addresses: [{ id: null, label: "Home", text: "1 Secret St", isDefault: true }],
-    });
-    const address = (await alice.query(api.library.get, {}))!.profile!.addresses[0].id;
-    const bobs = await newResume(bob);
-    await expect(bob.mutation(api.resumes.update, { id: bobs, addressId: address })).rejects.toThrow(NOT_YOURS);
-    await expect(
-      bob.mutation(api.resumes.create, { title: "x", target: noTarget, addressId: address }),
-    ).rejects.toThrow(NOT_YOURS);
-    await expect(
-      bob.mutation(api.account.saveProfile, {
-        name: "Bob",
-        headline: "",
-        email: "",
-        phone: "",
-        addresses: [{ id: address, label: "", text: "mine now", isDefault: true }],
-      }),
-    ).rejects.toThrow(NOT_YOURS);
-    expect((await alice.query(api.library.get, {}))!.profile!.addresses[0].text).toBe("1 Secret St");
+    const alices = await newResume(alice);
+    const letter = { to: "Acme", greeting: "Hi,", body: "Private.", closing: "Best," };
+    await alice.mutation(api.resumes.update, { id: alices, letter });
+    expect(await bob.query(api.resumes.list, {})).toEqual([]);
+    await expect(bob.mutation(api.resumes.update, { id: alices, letter: null })).rejects.toThrow(NOT_YOURS);
+    await expect(bob.mutation(api.resumes.update, { id: alices, letter: { ...letter, body: "Mine now." } })).rejects.toThrow(NOT_YOURS);
+    expect((await alice.query(api.resumes.list, {}))![0].letter).toEqual(letter);
+  });
+
+  test("someone else's section order can't be changed", async () => {
+    const { alice, bob } = await twoPeople();
+    const alices = await newResume(alice);
+    await expect(bob.mutation(api.resumes.update, { id: alices, sections: ["project"] })).rejects.toThrow(NOT_YOURS);
+    expect((await alice.query(api.resumes.list, {}))![0].sections).toBeUndefined();
   });
 
   test("restoring someone else's deleted item onto their resume is ignored", async () => {

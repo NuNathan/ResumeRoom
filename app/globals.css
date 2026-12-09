@@ -351,11 +351,6 @@ textarea.field {
   font-size: 17pt;
   font-weight: 700;
 }
-.sheet .s-headline {
-  font-size: 1.1em;
-  margin-top: 2pt;
-  color: #3b3b40;
-}
 .sheet .s-contact {
   margin-top: 4pt;
   color: #3b3b40;
@@ -429,6 +424,35 @@ textarea.field {
 }
 .sheet .s-skills b {
   font-weight: 700;
+}
+
+/* Cover letters: the resume's header and type, a little larger and looser for prose. */
+.sheet[data-kind="letter"] {
+  --body: 10.75pt;
+  --lead: 1.45;
+}
+.sheet[data-kind="letter"][data-template="compact"] {
+  --body: 9.75pt;
+  --lead: 1.4;
+}
+.sheet .l-date {
+  margin-top: 22pt;
+}
+.sheet .l-to {
+  margin-top: 12pt;
+}
+.sheet .l-greeting {
+  margin-top: 14pt;
+}
+.sheet .l-body p {
+  margin-top: 9pt;
+  white-space: pre-line;
+}
+.sheet .l-closing {
+  margin-top: 14pt;
+}
+.sheet .l-signature {
+  margin-top: 26pt;
 }
 }
 

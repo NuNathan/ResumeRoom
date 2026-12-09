@@ -8,14 +8,8 @@ const at = () => T0 + n * 1000;
 
 export const SAMPLE_PROFILE: Profile = {
   name: "Jordan Reyes",
-  headline: "Frontend engineer",
   email: "jordan.reyes@example.com",
   phone: "(503) 555-0148",
-  addresses: [
-    { id: "a_pdx", label: "Home", text: "Portland, OR" },
-    { id: "a_sea", label: "Moving to Seattle", text: "Seattle, WA" },
-  ],
-  defaultAddressId: "a_pdx",
 };
 
 export function sampleItems(): Item[] {
@@ -394,7 +388,7 @@ function sampleResumes(items: Item[]): Resume[] {
 export function sampleState(): Omit<AppState, "account"> {
   const items = sampleItems();
   return {
-    profile: { ...SAMPLE_PROFILE, addresses: SAMPLE_PROFILE.addresses.map((a) => ({ ...a })) },
+    profile: { ...SAMPLE_PROFILE },
     items,
     resumes: sampleResumes(items),
     defaultResumeId: "r_general",

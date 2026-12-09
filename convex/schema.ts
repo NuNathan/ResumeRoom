@@ -7,9 +7,10 @@ import {
   experienceData,
   linkData,
   paper,
+  coverLetter,
   pickedBy,
   projectData,
-  resumeAddress,
+  sections,
   skillData,
   summaryData,
   target,
@@ -23,7 +24,6 @@ const owned = { userId: v.id("users") };
  * Relational model. Resumes don't copy library data: they point at it.
  *
  *   users ─┬─ profiles (1:1)           name and contact details printed on every resume
- *          ├─ addresses                printed on resumes; each resume can choose one
  *          ├─ items ── bullets         the library; bullets are single lines under an item
  *          └─ resumes ── picks ──> items (and bullets)
  *
@@ -38,22 +38,11 @@ export default defineSchema({
   profiles: defineTable({
     ...owned,
     name: v.string(),
-    headline: v.string(),
     email: v.string(),
     phone: v.string(),
-    defaultAddressId: v.optional(v.id("addresses")),
     /** Resume whose picks new hand-picked resumes start from. */
     defaultResumeId: v.optional(v.id("resumes")),
   }).index("by_userId", ["userId"]),
-
-  addresses: defineTable({
-    ...owned,
-    /** Only you see this, e.g. "Mom's place". */
-    label: v.string(),
-    /** What prints on the resume. */
-    text: v.string(),
-    order: v.number(),
-  }).index("by_userId_and_order", ["userId", "order"]),
 
   items: defineTable(
     v.union(
@@ -84,7 +73,9 @@ export default defineSchema({
     target,
     template,
     paper,
-    addressId: resumeAddress,
+    sections,
+    /** The cover letter for this application. */
+    letter: v.optional(coverLetter),
     updatedAt: v.number(),
   }).index("by_userId_and_updatedAt", ["userId", "updatedAt"]),
 

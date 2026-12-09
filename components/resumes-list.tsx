@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Copy, Download, MoreHorizontal, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { Copy, Download, FileText, MoreHorizontal, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { compose } from "@/lib/compose";
-import { downloadResumePdf, pdfFilename } from "@/lib/download";
+import { downloadLetterPdf, downloadResumePdf, pdfFilename } from "@/lib/download";
+import { composeLetter } from "@/lib/letter";
 import { plural, relativeTime } from "@/lib/format";
 import { deleteResume, duplicateResume, errorMessage, setDefaultResume } from "@/lib/store";
 import type { Resume } from "@/lib/types";
@@ -108,6 +109,14 @@ function ResumeTile({ resume }: { resume: Resume }) {
           <p className="text-sm text-ink-3">
             {plural(count, "item")}, edited {relativeTime(resume.updatedAt)}
           </p>
+          <Link
+            href={`/resumes/${resume.id}?tab=letter`}
+            className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-pen underline-offset-4 hover:underline"
+          >
+            <FileText className="size-3.5" aria-hidden="true" />
+            {resume.letter ? "Cover letter" : "Add a cover letter"}
+            <span className="sr-only"> for {resume.title}</span>
+          </Link>
         </div>
         <Menu
           label={`Actions for ${resume.title}`}
@@ -125,6 +134,19 @@ function ResumeTile({ resume }: { resume: Resume }) {
                 toast("Downloaded PDF");
               },
             },
+            ...(resume.letter?.body.trim()
+              ? [
+                  {
+                    label: "Download cover letter",
+                    icon: <FileText />,
+                    onSelect: async () => {
+                      const name = pdfFilename(state.profile.name, `${resume.title} cover letter`);
+                      await downloadLetterPdf(composeLetter(state, resume), resume.template, resume.paper, name);
+                      toast("Downloaded cover letter");
+                    },
+                  },
+                ]
+              : []),
             isDefault
               ? {
                   label: "Stop using as default",

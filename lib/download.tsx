@@ -1,12 +1,21 @@
 "use client";
 
 import type { Composed } from "./compose";
+import type { LetterDoc } from "./letter";
 import type { Paper, Template } from "./types";
 
 /** Builds the PDF in the browser and saves it. The PDF library loads only when needed. */
 export async function downloadResumePdf(doc: Composed, template: Template, paper: Paper, filename: string) {
   const [{ pdf }, { ResumePdf }] = await Promise.all([import("@react-pdf/renderer"), import("@/components/resume-pdf")]);
-  const blob = await pdf(<ResumePdf doc={doc} template={template} paper={paper} />).toBlob();
+  save(await pdf(<ResumePdf doc={doc} template={template} paper={paper} />).toBlob(), filename);
+}
+
+export async function downloadLetterPdf(letter: LetterDoc, template: Template, paper: Paper, filename: string) {
+  const [{ pdf }, { LetterPdf }] = await Promise.all([import("@react-pdf/renderer"), import("@/components/resume-pdf")]);
+  save(await pdf(<LetterPdf letter={letter} template={template} paper={paper} />).toBlob(), filename);
+}
+
+function save(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

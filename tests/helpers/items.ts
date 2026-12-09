@@ -49,7 +49,7 @@ export const volunteering = (over: Partial<ItemOf<"volunteering">> = {}): ItemOf
 });
 
 export function profile(over: Partial<Profile> = {}): Profile {
-  return { name: "Alex Kim", headline: "Engineer", email: "alex@example.com", phone: "555-0100", addresses: [], ...over };
+  return { name: "Alex Kim", email: "alex@example.com", phone: "555-0100", ...over };
 }
 
 export function resumeOf(items: Item[], over: Partial<Resume> = {}): Resume {

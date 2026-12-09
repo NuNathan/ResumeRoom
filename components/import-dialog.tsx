@@ -11,7 +11,7 @@ import { Button, Dialog, IconButton, cx, toast } from "./ui";
 
 type Step = "choose" | "reading" | "review";
 type Found = { item: Item; dupe: boolean };
-type Detail = { key: "name" | "headline" | "email" | "phone" | "location"; label: string; value: string };
+type Detail = { key: "name" | "email" | "phone"; label: string; value: string };
 
 const READ_STEPS = ["Reading the file", "Finding sections", "Pulling out jobs, projects and skills", "Checking against your library"];
 
@@ -54,10 +54,8 @@ const SWAP_LABEL: Partial<Record<Item["kind"], string>> = {
 function detailsToFill(profile: Profile, contact: Contact): Detail[] {
   const out: Detail[] = [];
   if (contact.name && !profile.name.trim()) out.push({ key: "name", label: "Name", value: contact.name });
-  if (contact.headline && !profile.headline.trim()) out.push({ key: "headline", label: "Headline", value: contact.headline });
   if (contact.email && !profile.email.trim()) out.push({ key: "email", label: "Email", value: contact.email });
   if (contact.phone && !profile.phone.trim()) out.push({ key: "phone", label: "Phone", value: contact.phone });
-  if (contact.location && profile.addresses.length === 0) out.push({ key: "location", label: "Address", value: contact.location });
   return out;
 }
 
@@ -296,18 +294,12 @@ function ImportFlow({ existing, onDone }: { existing: Item[]; onDone: () => void
     try {
       if (chosenDetails.length) {
         const get = (k: Detail["key"]) => chosenDetails.find((d) => d.key === k)?.value;
-        const location = get("location");
-        await updateProfile(
-          {
-            ...profile,
-            name: profile.name || get("name") || "",
-            headline: profile.headline || get("headline") || "",
-            email: profile.email || get("email") || "",
-            phone: profile.phone || get("phone") || "",
-            addresses: location && !profile.addresses.length ? [{ id: uid("a"), label: "", text: location }] : profile.addresses,
-          },
-          new Set(profile.addresses.map((a) => a.id)),
-        );
+        await updateProfile({
+          ...profile,
+          name: profile.name || get("name") || "",
+          email: profile.email || get("email") || "",
+          phone: profile.phone || get("phone") || "",
+        });
       }
       if (chosenItems.length) await addItems(chosenItems.map(({ item }) => ({ ...item, id: uid("i"), createdAt: Date.now() }) as Item));
       toast(

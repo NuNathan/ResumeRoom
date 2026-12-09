@@ -27,14 +27,14 @@ describe("signing up", () => {
     const t = backend();
     const alice = await signUp(t, "alice@example.com", "  Alice Example  ");
     const lib = await alice.query(api.library.get, {});
-    expect(lib?.profile).toMatchObject({ name: "Alice Example", email: "alice@example.com", headline: "", phone: "" });
+    expect(lib?.profile).toMatchObject({ name: "Alice Example", email: "alice@example.com", phone: "" });
     expect(lib?.items).toEqual([]);
   });
 
   test("a later first-visit call never overwrites the profile", async () => {
     const t = backend();
     const alice = await signUp(t, "alice@example.com", "Alice");
-    await alice.mutation(api.account.saveProfile, { name: "Renamed", headline: "", email: "", phone: "", addresses: [] });
+    await alice.mutation(api.account.saveProfile, { name: "Renamed", email: "", phone: "" });
     await alice.mutation(api.account.ensureProfile, { name: "Alice" });
     expect((await alice.query(api.library.get, {}))?.profile?.name).toBe("Renamed");
   });

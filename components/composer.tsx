@@ -4,15 +4,18 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, Download, LoaderCircle, RotateCcw } from "lucide-react";
-import { compose, PAPER, resumeAddress, TEMPLATES } from "@/lib/compose";
-import { downloadResumePdf, pdfFilename } from "@/lib/download";
+import { compose, PAPER, TEMPLATES } from "@/lib/compose";
+import { downloadLetterPdf, downloadResumePdf, pdfFilename } from "@/lib/download";
+import { blankLetter, composeLetter } from "@/lib/letter";
 import { formatMonth, formatRange, plural } from "@/lib/format";
-import { KINDS, LIBRARY_ORDER, hasBullets, itemTitle } from "@/lib/kinds";
+import { KINDS, SECTION_ORDER, hasBullets, itemTitle, mergeOrder, sectionOrder } from "@/lib/kinds";
 import { pickForJob, trimOnce, type PickResult } from "@/lib/pick";
 import { errorMessage, setPicks, updateResume, type ResumePatch } from "@/lib/store";
-import type { Item, ItemOf, Paper, Pick, Resume, Template } from "@/lib/types";
+import type { Item, ItemKind, ItemOf, Paper, Pick, Resume, SectionKind, Template } from "@/lib/types";
 import { useApp } from "./app-shell";
 import { ScaledSheet, type Fill } from "./resume-sheet";
+import { SortableSections, type SectionBlock } from "./sortable-sections";
+import { CoverLetterEditor } from "./cover-letter";
 import { Button, cx, toast } from "./ui";
 
 export function ComposerRoute({ params }: { params: Promise<{ id: string }> }) {
@@ -32,6 +35,8 @@ export function ComposerRoute({ params }: { params: Promise<{ id: string }> }) {
   return <Composer resume={resume} />;
 }
 
+type Tab = "resume" | "letter";
+
 type AiState =
   | { status: "idle" }
   | { status: "running"; step: number }
@@ -39,19 +44,37 @@ type AiState =
 
 const AI_STEPS = ["Reading the job post", "Scoring your library", "Fitting it on one page"];
 
+/** Picked from like sections, but printed in the header, so they can't move. */
+const HEADER_KINDS = ["summary", "link"] as const;
+
 function Composer({ resume }: { resume: Resume }) {
   const state = useApp();
   const { items } = state;
   const router = useRouter();
   const search = useSearchParams();
   const [fill, setFill] = useState<Fill>({ pages: 1, fill: 0 });
+  const [tab, setTab] = useState<Tab>(search.get("tab") === "letter" ? "letter" : "resume");
+  const [letterFill, setLetterFill] = useState<Fill>({ pages: 1, fill: 0 });
   const [ai, setAi] = useState<AiState>({ status: "idle" });
   const [onlyPicked, setOnlyPicked] = useState(false);
   const [mobileView, setMobileView] = useState<"pick" | "preview">("pick");
   const [downloading, setDownloading] = useState(false);
   const [jobOpen, setJobOpen] = useState(!resume.target.posting || Object.keys(resume.picks).length === 0);
 
-  const doc = useMemo(() => compose(state, resume), [state, resume]);
+  /** The section order while one is being dragged, so the preview follows along. */
+  const [draftOrder, setDraftOrder] = useState<SectionKind[] | null>(null);
+  const order = draftOrder ?? sectionOrder(resume);
+  const doc = useMemo(() => compose(state, { ...resume, sections: order }), [state, resume, order]);
+  // Before a letter's started, preview the blank one it would start as.
+  const letterDoc = useMemo(
+    () => composeLetter(state, { ...resume, letter: resume.letter ?? blankLetter(resume.target) }),
+    [state, resume],
+  );
+  const onLetter = tab === "letter";
+  const switchTab = (next: Tab) => {
+    setTab(next);
+    router.replace(`/resumes/${resume.id}${next === "letter" ? "?tab=letter" : ""}`, { scroll: false });
+  };
   const picks = resume.picks;
   const pickedCount = Object.keys(picks).length;
   /** Writes apply instantly (optimistic) and sync in the background; say so if one fails. */
@@ -139,8 +162,9 @@ function Composer({ resume }: { resume: Resume }) {
   async function download() {
     setDownloading(true);
     try {
-      const name = pdfFilename(state.profile.name, resume.title);
-      await downloadResumePdf(doc, resume.template, resume.paper, name);
+      const name = pdfFilename(state.profile.name, onLetter ? `${resume.title} cover letter` : resume.title);
+      if (onLetter) await downloadLetterPdf(letterDoc, resume.template, resume.paper, name);
+      else await downloadResumePdf(doc, resume.template, resume.paper, name);
       toast(`Downloaded ${name}`);
     } catch (e) {
       console.error(e);
@@ -150,7 +174,32 @@ function Composer({ resume }: { resume: Resume }) {
     }
   }
 
-  const over = fill.fill > 1.001;
+  /** One section of the list on the left, or null when there's nothing in it to show. */
+  function sectionBlock<K extends ItemKind>(k: K): SectionBlock<K> | null {
+    const list = items.filter((i) => i.kind === k && (!onlyPicked || picks[i.id]));
+    if (!list.length) return null;
+    const total = items.filter((i) => i.kind === k);
+    const n = total.filter((i) => picks[i.id]).length;
+    return {
+      key: k,
+      title: KINDS[k].label,
+      count: `${n} of ${total.length}`,
+      aside: k === "summary" ? "Pick one, prints at the top" : k === "link" ? "Print at the top" : undefined,
+      content:
+        k === "skill" ? (
+          <SkillPicker skills={list as ItemOf<"skill">[]} picks={picks} onToggle={toggle} />
+        ) : (
+          <ul className="divide-y divide-rule">
+            {list.map((item) => (
+              <PickRow key={item.id} item={item} pick={picks[item.id]} onToggle={toggle} onToggleBullet={toggleBullet} />
+            ))}
+          </ul>
+        ),
+    };
+  }
+
+  const shownFill = onLetter ? letterFill : fill;
+  const over = shownFill.fill > 1.001;
 
   return (
     <div className="mx-auto max-w-[90rem] px-4 sm:px-6">
@@ -172,18 +221,43 @@ function Composer({ resume }: { resume: Resume }) {
           className="display-semi min-w-0 flex-1 rounded-control border border-transparent bg-transparent px-2 py-1 text-xl hover:border-rule-strong focus-visible:border-pen focus-visible:bg-sheet focus-visible:outline-none"
         />
         <div className="flex items-center gap-5 max-md:w-full max-md:justify-between">
-          <FillMeter fill={fill} />
-          <Button variant="primary" onClick={download} disabled={downloading || pickedCount === 0}>
+          <FillMeter fill={shownFill} />
+          <Button
+            variant="primary"
+            onClick={download}
+            disabled={downloading || (onLetter ? !resume.letter?.body.trim() : pickedCount === 0)}
+          >
             {downloading ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
             {downloading ? (
               "Building PDF…"
             ) : (
               <>
-                <span className="max-sm:hidden">Download</span> PDF
+                <span className="max-sm:hidden">Download</span> {onLetter ? "letter" : "PDF"}
               </>
             )}
           </Button>
         </div>
+      </div>
+
+      {/* Resume or cover letter */}
+      <div role="tablist" aria-label="Application" className="flex gap-1 border-b border-rule">
+        {(["resume", "letter"] as const).map((t) => (
+          <button
+            key={t}
+            id={`tab-${t}`}
+            role="tab"
+            aria-selected={tab === t}
+            aria-controls="application-panel"
+            onClick={() => switchTab(t)}
+            className={cx(
+              "-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors",
+              tab === t ? "border-ink text-ink" : "border-transparent text-ink-2 hover:text-ink",
+            )}
+          >
+            {t === "resume" ? "Resume" : "Cover letter"}
+            {t === "letter" && resume.letter && <span className="size-1.5 rounded-full bg-pen" aria-label="(started)" />}
+          </button>
+        ))}
       </div>
 
       {/* Mobile switch */}
@@ -196,14 +270,23 @@ function Composer({ resume }: { resume: Resume }) {
             onClick={() => setMobileView(v)}
             className={cx("rounded-[4px] py-2 font-semibold", mobileView === v ? "bg-sheet shadow-sm" : "text-ink-2")}
           >
-            {v === "pick" ? `Choose (${pickedCount})` : "Preview"}
+            {v === "preview" ? "Preview" : onLetter ? "Write" : `Choose (${pickedCount})`}
           </button>
         ))}
       </div>
 
-      <div className="relative grid gap-10 pt-6 pb-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:gap-14">
-        {/* ---------------- Left: choose ---------------- */}
+      <div
+        id="application-panel"
+        role="tabpanel"
+        aria-labelledby={`tab-${tab}`}
+        className="relative grid gap-10 pt-6 pb-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:gap-14"
+      >
+        {/* ---------------- Left: choose, or write the letter ---------------- */}
         <div className={cx("min-w-0", mobileView !== "pick" && "hidden lg:block")}>
+          {onLetter ? (
+            <CoverLetterEditor resume={resume} onChange={(letter) => set({ letter })} />
+          ) : (
+          <>
           <JobPanel
             resume={resume}
             itemCount={items.length}
@@ -266,34 +349,31 @@ function Composer({ resume }: { resume: Resume }) {
             </div>
           )}
 
-          <div className="mt-4 grid gap-8">
-            {LIBRARY_ORDER.map((k) => {
-              const list = items.filter((i) => i.kind === k && (!onlyPicked || picks[i.id]));
-              if (!list.length) return null;
-              const total = items.filter((i) => i.kind === k);
-              const n = total.filter((i) => picks[i.id]).length;
-              return (
-                <section key={k} aria-labelledby={`pick-${k}`}>
-                  <h3 id={`pick-${k}`} className="mb-2 flex items-baseline gap-2 border-b-2 border-ink pb-1.5 font-semibold">
-                    {KINDS[k].label}
-                    <span className="text-sm font-medium text-ink-3 tnum">
-                      {n} of {total.length}
-                    </span>
-                    {k === "summary" && <span className="ml-auto text-xs font-normal text-ink-3">Pick one</span>}
-                  </h3>
-                  {k === "skill" ? (
-                    <SkillPicker skills={list as ItemOf<"skill">[]} picks={picks} onToggle={toggle} />
-                  ) : (
-                    <ul className="divide-y divide-rule">
-                      {list.map((item) => (
-                        <PickRow key={item.id} item={item} pick={picks[item.id]} onToggle={toggle} onToggleBullet={toggleBullet} />
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              );
-            })}
+          <div className="mt-6">
+            <SortableSections
+              pinned={HEADER_KINDS.flatMap((k) => sectionBlock(k) ?? [])}
+              sections={order.flatMap((k) => sectionBlock(k) ?? [])}
+              onPreview={(shown) => setDraftOrder(shown && mergeOrder(sectionOrder(resume), shown))}
+              onMove={(shown) => set({ sections: mergeOrder(sectionOrder(resume), shown) })}
+              toolbar={
+                order.join() !== SECTION_ORDER.join() && (
+                  <button
+                    type="button"
+                    className="font-semibold text-pen underline-offset-4 hover:underline"
+                    onClick={() => {
+                      const before = resume.sections;
+                      set({ sections: SECTION_ORDER });
+                      toast("Sections back in the default order", { label: "Undo", run: () => set({ sections: before ?? SECTION_ORDER }) });
+                    }}
+                  >
+                    Default order
+                  </button>
+                )
+              }
+            />
           </div>
+          </>
+          )}
         </div>
 
         {/* ---------------- Right: preview ---------------- */}
@@ -317,24 +397,30 @@ function Composer({ resume }: { resume: Resume }) {
                 options={(Object.keys(PAPER) as Paper[]).map((p) => ({ value: p, label: PAPER[p].label }))}
                 onChange={(paper) => set({ paper })}
               />
-              <AddressPicker resume={resume} onChange={(addressId) => set({ addressId })} />
             </div>
             <div className="max-h-[calc(100dvh-9.5rem)] overflow-y-auto overscroll-contain rounded-paper pb-2 [scrollbar-width:thin] max-lg:max-h-none">
-              <ScaledSheet
-                doc={doc}
-                template={resume.template}
-                paper={resume.paper}
-                onMeasure={(f) => {
-                  fillRef.current = f;
-                  setFill(f);
-                }}
-              />
+              {onLetter ? (
+                <ScaledSheet letter={letterDoc} template={resume.template} paper={resume.paper} onMeasure={setLetterFill} />
+              ) : (
+                <ScaledSheet
+                  doc={doc}
+                  template={resume.template}
+                  paper={resume.paper}
+                  onMeasure={(f) => {
+                    fillRef.current = f;
+                    setFill(f);
+                  }}
+                />
+              )}
             </div>
             {over && (
               <p className="mt-3 text-sm text-red">
-                This runs onto a second page. Remove a few lines, or switch to the Compact style.
+                {onLetter
+                  ? "This runs onto a second page. Most cover letters fit on one: try cutting a paragraph."
+                  : "This runs onto a second page. Remove a few lines, or switch to the Compact style."}
               </p>
             )}
+            {onLetter && <p className="mt-3 text-sm text-ink-2">Style and paper match the resume. The date is the day you download it.</p>}
           </div>
         </div>
       </div>
@@ -658,37 +744,6 @@ function SkillPicker({
         </div>
       ))}
     </div>
-  );
-}
-
-/* ---------------------------------------------------------------- Address */
-
-function AddressPicker({ resume, onChange }: { resume: Resume; onChange: (id: string | null) => void }) {
-  const { profile } = useApp();
-  if (profile.addresses.length === 0) return null;
-  const current = resume.addressId === null ? "none" : (resumeAddress(profile, resume)?.id ?? "none");
-  const defaultId = profile.defaultAddressId ?? profile.addresses[0].id;
-  return (
-    <label className="flex items-center gap-2">
-      <span className="text-ink-2">Address</span>
-      <span className="relative">
-        <select
-          className="h-8 max-w-56 appearance-none truncate rounded-control bg-desk-2 py-1 pr-8 pl-2.5 font-semibold text-ink hover:bg-rule focus-visible:outline-2 focus-visible:outline-pen"
-          value={current}
-          onChange={(e) => onChange(e.target.value === "none" ? null : e.target.value)}
-        >
-          {profile.addresses.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.text}
-              {a.label ? ` (${a.label})` : ""}
-              {a.id === defaultId && profile.addresses.length > 1 ? ", default" : ""}
-            </option>
-          ))}
-          <option value="none">Don&apos;t show an address</option>
-        </select>
-        <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-4 -translate-y-1/2 text-ink-2" aria-hidden="true" />
-      </span>
-    </label>
   );
 }
 

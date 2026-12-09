@@ -1,6 +1,6 @@
-import { KINDS, RESUME_ORDER } from "./kinds";
+import { KINDS, sectionOrder } from "./kinds";
 import { formatMonth, formatRange, stripProtocol } from "./format";
-import type { Address, AppState, Item, Profile, Resume } from "./types";
+import type { AppState, Item, Resume } from "./types";
 
 export type Entry = {
   id: string;
@@ -17,7 +17,6 @@ export type Section =
 
 export type Composed = {
   name: string;
-  headline: string;
   contact: string[];
   summary?: string;
   sections: Section[];
@@ -70,7 +69,8 @@ function toEntry(item: Item, bulletIds?: string[]): Entry | null {
   }
 }
 
-const recency = (e: Item) => {
+/** Sort key for newest first: current roles, then by end or other date. */
+export const recency = (e: Item) => {
   if ("end" in e && e.end === null) return "9999";
   if ("end" in e && e.end) return e.end;
   if ("date" in e && e.date) return e.date;
@@ -78,31 +78,24 @@ const recency = (e: Item) => {
   return "";
 };
 
-export function defaultAddress(profile: Profile): Address | undefined {
-  return profile.addresses.find((a) => a.id === profile.defaultAddressId) ?? profile.addresses[0];
-}
-
-/** The address a resume prints: its own choice, your default, or none. */
-export function resumeAddress(profile: Profile, resume: Pick<Resume, "addressId">): Address | undefined {
-  if (resume.addressId === null) return undefined;
-  return profile.addresses.find((a) => a.id === resume.addressId) ?? defaultAddress(profile);
+/** Email, phone and the links a resume picks: the contact line under your name. */
+export function contactLine(state: Pick<AppState, "profile" | "items">, resume: Pick<Resume, "picks">): string[] {
+  const links = state.items.flatMap((i) => (i.kind === "link" && resume.picks[i.id] ? [stripProtocol(i.url)] : []));
+  return [state.profile.email, state.profile.phone, ...links].filter((c): c is string => !!c);
 }
 
 export function compose(
   state: Pick<AppState, "profile" | "items">,
-  resume: Pick<Resume, "picks" | "addressId">,
+  resume: Pick<Resume, "picks" | "sections">,
 ): Composed {
   const { profile, items } = state;
   const picked = items.filter((i) => resume.picks[i.id]);
 
-  const links = picked.filter((i) => i.kind === "link").map((l) => stripProtocol(l.url));
-  const contact = [profile.email, profile.phone, resumeAddress(profile, resume)?.text, ...links].filter(
-    (c): c is string => !!c,
-  );
+  const contact = contactLine(state, resume);
   const summary = picked.find((i) => i.kind === "summary");
 
   const sections: Section[] = [];
-  for (const kind of RESUME_ORDER) {
+  for (const kind of sectionOrder(resume)) {
     const ofKind = picked.filter((i) => i.kind === kind);
     if (!ofKind.length) continue;
     if (kind === "skill") {
@@ -128,7 +121,6 @@ export function compose(
 
   return {
     name: profile.name,
-    headline: profile.headline,
     contact,
     summary: summary?.kind === "summary" ? summary.text : undefined,
     sections,

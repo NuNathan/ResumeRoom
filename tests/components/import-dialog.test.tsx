@@ -28,7 +28,7 @@ Globex Inc. | Product Designer | 2018 – 2020
 SKILLS
 Figma, Sketch, Go`;
 
-async function open(existing: Item[] = [], me: Partial<Profile> = { name: "", headline: "", email: "", phone: "", addresses: [] }) {
+async function open(existing: Item[] = [], me: Partial<Profile> = { name: "", email: "", phone: "" }) {
   const onClose = vi.fn();
   const state = appState(existing, { profile: profile(me) });
   await renderWithApp(<ImportDialog open onClose={onClose} existing={existing} />, state);
@@ -52,7 +52,8 @@ describe("pasting a resume", () => {
     expect((await found()).textContent).toMatch(/Found 5 items in pasted text\. 1 is already in your library/);
 
     const details = group("Your details");
-    for (const v of ["Jane Doe", "Product Designer", "jane@doe.com", "555-123-4567", "Austin, TX"]) expect(details.getByText(v)).toBeTruthy();
+    for (const v of ["Jane Doe", "jane@doe.com", "555-123-4567"]) expect(details.getByText(v)).toBeTruthy();
+    for (const v of ["Austin, TX", "Product Designer"]) expect(details.queryByText(v)).toBeNull(); // addresses and headlines aren't kept
 
     const jobs = group("Experience");
     expect(jobs.getByText("Senior Product Designer")).toBeTruthy();
@@ -93,7 +94,7 @@ describe("pasting a resume", () => {
   });
 
   test("fills in only the details you left ticked, and only the empty ones", async () => {
-    const { user } = await open([], { name: "Jane D.", headline: "", email: "", phone: "", addresses: [] });
+    const { user } = await open([], { name: "Jane D.", email: "", phone: "" });
     await paste(user, RESUME);
     await found();
     const details = group("Your details");
@@ -102,10 +103,8 @@ describe("pasting a resume", () => {
     await user.click(screen.getByRole("button", { name: /^Add/ }));
 
     await waitFor(() => expect(updateProfile).toHaveBeenCalled());
-    const [p, existingIds] = updateProfile.mock.calls[0];
-    expect(p).toMatchObject({ name: "Jane D.", headline: "Product Designer", email: "jane@doe.com", phone: "" });
-    expect(p.addresses.map((a) => a.text)).toEqual(["Austin, TX"]);
-    expect([...existingIds]).toEqual([]);
+    const [p] = updateProfile.mock.calls[0];
+    expect(p).toEqual({ name: "Jane D.", email: "jane@doe.com", phone: "" });
   });
 
   test("a failed save keeps the dialog open and says why", async () => {

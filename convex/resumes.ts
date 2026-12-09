@@ -1,8 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { paper, pickedBy, picksArg, resumeAddress, target, template } from "./validators";
+import { coverLetter, paper, pickedBy, picksArg, sections, target, template } from "./validators";
 import { LIMITS, cleanText, getOwned, getProfile, requireUser, resumePicks, touchResume, writePicks } from "./model";
 
 /*
@@ -41,7 +41,8 @@ export const list = query({
       target: r.target,
       template: r.template,
       paper: r.paper,
-      addressId: r.addressId,
+      sections: r.sections,
+      letter: r.letter,
       picks: byResume.get(r._id) ?? {},
       createdAt: r._creationTime,
       updatedAt: r.updatedAt,
@@ -49,9 +50,16 @@ export const list = query({
   },
 });
 
-async function checkAddress(ctx: MutationCtx, userId: Id<"users">, addressId: Id<"addresses"> | null | undefined) {
-  if (addressId) await getOwned(ctx, userId, "addresses", addressId);
-}
+const cleanLetter = (l: Doc<"resumes">["letter"]) =>
+  l && {
+    to: cleanText(l.to, 500),
+    greeting: cleanText(l.greeting, 300),
+    body: cleanText(l.body, 20_000),
+    closing: cleanText(l.closing, 300),
+  };
+
+/** Repeats dropped; the validator already allows only section kinds. */
+const cleanSections = <T>(list: T[] | undefined) => (list ? [...new Set(list)] : undefined);
 
 const MAX_POSTING = 50_000;
 const cleanTarget = (t: Doc<"resumes">["target"]) => ({
@@ -66,20 +74,19 @@ export const create = mutation({
     target,
     template: v.optional(template),
     paper: v.optional(paper),
-    addressId: resumeAddress,
+    sections,
     picks: v.optional(picksArg),
   },
   returns: v.id("resumes"),
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    await checkAddress(ctx, userId, args.addressId);
     const id = await ctx.db.insert("resumes", {
       userId,
       title: cleanText(args.title, 300),
       target: cleanTarget(args.target),
       template: args.template ?? "classic",
       paper: args.paper ?? "letter",
-      addressId: args.addressId,
+      sections: cleanSections(args.sections),
       updatedAt: Date.now(),
     });
     if (args.picks) await writePicks(ctx, userId, id, args.picks);
@@ -95,19 +102,22 @@ export const update = mutation({
     target: v.optional(target),
     template: v.optional(template),
     paper: v.optional(paper),
-    /** An address id, or null to print none. */
-    addressId: v.optional(v.union(v.id("addresses"), v.null())),
+    sections,
+    /** The cover letter, or null to remove it. */
+    letter: v.optional(v.union(coverLetter, v.null())),
   },
   returns: v.null(),
-  handler: async (ctx, { id, ...fields }) => {
+  handler: async (ctx, { id, letter, ...fields }) => {
     const userId = await requireUser(ctx);
     await getOwned(ctx, userId, "resumes", id);
-    await checkAddress(ctx, userId, fields.addressId);
     // patch() removes a field set to undefined, so only name the fields that were sent.
     await ctx.db.patch("resumes", id, {
       ...fields,
       ...(fields.title !== undefined && { title: cleanText(fields.title, 300) }),
       ...(fields.target !== undefined && { target: cleanTarget(fields.target) }),
+      ...(fields.sections !== undefined && { sections: cleanSections(fields.sections) }),
+      // Null removes the letter: patch() deletes a field set to undefined.
+      ...(letter !== undefined && { letter: letter === null ? undefined : cleanLetter(letter) }),
       updatedAt: Date.now(),
     });
     return null;
@@ -139,7 +149,8 @@ export const duplicate = mutation({
       target: src.target,
       template: src.template,
       paper: src.paper,
-      addressId: src.addressId,
+      sections: src.sections,
+      letter: src.letter,
       updatedAt: Date.now(),
     });
     for (const p of await resumePicks(ctx, id)) {
@@ -161,7 +172,8 @@ const removedResume = v.object({
   target,
   template,
   paper,
-  addressId: resumeAddress,
+  sections,
+  letter: v.optional(coverLetter),
   wasDefault: v.boolean(),
   picks: v.array(
     v.object({
@@ -191,7 +203,8 @@ export const remove = mutation({
       target: r.target,
       template: r.template,
       paper: r.paper,
-      addressId: r.addressId,
+      sections: r.sections,
+      letter: r.letter,
       wasDefault,
       picks: picks.map((p) => ({ itemId: p.itemId, by: p.by, bullets: p.bullets, reason: p.reason })),
     };
@@ -204,15 +217,14 @@ export const restore = mutation({
   returns: v.id("resumes"),
   handler: async (ctx, { removed }) => {
     const userId = await requireUser(ctx);
-    const address = removed.addressId ? await ctx.db.get("addresses", removed.addressId) : null;
     const id = await ctx.db.insert("resumes", {
       userId,
       title: removed.title,
       target: removed.target,
       template: removed.template,
       paper: removed.paper,
-      // Fall back to the default address if the chosen one was deleted meanwhile.
-      addressId: removed.addressId && address?.userId !== userId ? undefined : removed.addressId,
+      sections: cleanSections(removed.sections),
+      letter: cleanLetter(removed.letter),
       updatedAt: Date.now(),
     });
     for (const p of removed.picks) {

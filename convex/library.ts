@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { LIMITS, getProfile, toClientItem } from "./model";
 
 /**
- * Everything in the signed-in user's library: profile, addresses and items with their
+ * Everything in the signed-in user's library: profile and items with their
  * bullets. Null when signed out. `profile` is null until the first visit creates it.
  */
 export const get = query({
@@ -13,12 +13,8 @@ export const get = query({
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
 
-    const [profile, addresses, items, bullets] = await Promise.all([
+    const [profile, items, bullets] = await Promise.all([
       getProfile(ctx, userId),
-      ctx.db
-        .query("addresses")
-        .withIndex("by_userId_and_order", (q) => q.eq("userId", userId))
-        .take(LIMITS.addresses),
       ctx.db
         .query("items")
         .withIndex("by_userId", (q) => q.eq("userId", userId))
@@ -36,11 +32,8 @@ export const get = query({
     return {
       profile: profile && {
         name: profile.name,
-        headline: profile.headline,
         email: profile.email,
         phone: profile.phone,
-        addresses: addresses.map((a) => ({ id: a._id, label: a.label, text: a.text })),
-        defaultAddressId: profile.defaultAddressId,
         defaultResumeId: profile.defaultResumeId ?? null,
       },
       items: items.map((i) => toClientItem(i, byItem.get(i._id) ?? [])),

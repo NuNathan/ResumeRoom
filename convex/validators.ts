@@ -87,8 +87,21 @@ export const template = v.union(v.literal("classic"), v.literal("modern"), v.lit
 export const paper = v.union(v.literal("letter"), v.literal("a4"));
 export const target = v.object({ role: v.string(), company: v.string(), posting: v.string() });
 
-/** Which address a resume prints. Missing: your default. Null: none. */
-export const resumeAddress = v.optional(v.union(v.id("addresses"), v.null()));
+/** A cover letter for one application. */
+export const coverLetter = v.object({ to: v.string(), greeting: v.string(), body: v.string(), closing: v.string() });
+
+/** Kinds that print as their own section (summary and links go in the header). */
+export const sectionKind = v.union(
+  v.literal("skill"),
+  v.literal("education"),
+  v.literal("experience"),
+  v.literal("project"),
+  v.literal("certification"),
+  v.literal("achievement"),
+  v.literal("volunteering"),
+);
+/** The order a resume's sections print in. Missing: the default order. */
+export const sections = v.optional(v.array(sectionKind));
 
 /** A resume's picks as the client sends them: item id to pick. */
 export const picksArg = v.array(

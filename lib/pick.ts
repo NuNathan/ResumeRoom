@@ -68,7 +68,7 @@ function endKey(i: Item): string {
  */
 export function estimateLines(items: Item[], picks: Record<string, Pick>): number {
   const wrap = (text: string, width = 102) => Math.max(1, Math.ceil(text.length / width));
-  let lines = 5; // name, headline, contact
+  let lines = 4; // name and contact
   const sections = new Set<string>();
   const skillGroups = new Map<string, number>();
   for (const i of items) {

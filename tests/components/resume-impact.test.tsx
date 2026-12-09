@@ -107,21 +107,19 @@ describe("deleting from the library", () => {
 });
 
 describe("editing your details", () => {
-  const me = profile({ addresses: [{ id: "home", label: "", text: "Portland, OR" }, { id: "work", label: "", text: "Seattle, WA" }], defaultAddressId: "home" });
+  const me = profile();
 
-  test("warns that every resume changes, and which lose a removed address", async () => {
+  test("warns that every resume changes, and saves name, email and phone", async () => {
     const user = userEvent.setup();
-    const usesWork = resumeOf([], { title: "Uses work", addressId: "work" });
-    await renderWithApp(<ProfileDialog open onClose={vi.fn()} profile={me} />, appState([], { profile: me, resumes: [usesWork, frontend] }));
-    expect(screen.getByRole("button", { name: "Save and update 2 resumes" })).toBeTruthy();
+    const other = resumeOf([], { title: "Other" });
+    await renderWithApp(<ProfileDialog open onClose={vi.fn()} profile={me} />, appState([], { profile: me, resumes: [other, frontend] }));
+    expect(screen.getByRole("note").textContent).toMatch(/All 2 of your saved resumes print these details/);
+    expect(screen.queryByText(/address/i)).toBeNull();
 
-    await user.clear(screen.getByDisplayValue("Seattle, WA"));
-    expect(screen.getByRole("note").textContent).toMatch(/“Uses work” uses an address you removed and will switch to your default/);
+    await user.type(screen.getByRole("textbox", { name: "Phone" }), "1");
     await user.click(screen.getByRole("button", { name: "Save and update 2 resumes" }));
     await waitFor(() => expect(updateProfile).toHaveBeenCalled());
-    const [p, existing] = updateProfile.mock.calls[0];
-    expect(p.addresses.map((a) => a.id)).toEqual(["home"]);
-    expect([...existing].sort()).toEqual(["home", "work"]);
+    expect(updateProfile.mock.calls[0]).toEqual([{ ...me, phone: "555-01001" }]);
   });
 
   test("a name is required", async () => {

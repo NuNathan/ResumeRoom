@@ -1,19 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { addJob, backend, newResume, noTarget, resume, signUp, skill, type Client } from "../helpers/convex";
-
-async function withAddresses(as: Client, texts: string[]) {
-  await as.mutation(api.account.saveProfile, {
-    name: "Alice",
-    headline: "",
-    email: "",
-    phone: "",
-    addresses: texts.map((text, i) => ({ id: null, label: "", text, isDefault: i === 0 })),
-  });
-  const lib = await as.query(api.library.get, {});
-  return lib!.profile!.addresses.map((a) => a.id);
-}
+import { addJob, backend, newResume, noTarget, resume, signUp, skill } from "../helpers/convex";
 
 async function alice() {
   const t = backend();
@@ -57,7 +45,8 @@ describe("changing settings", () => {
     ["paper", { paper: "a4" as const }],
     ["title", { title: "Renamed" }],
     ["target", { target: { role: "Designer", company: "Globex", posting: "Figma" } }],
-    ["address", { addressId: null }],
+    ["section order", { sections: ["project" as const, "skill" as const] }],
+    ["cover letter", { letter: { to: "Acme", greeting: "Dear team,", body: "Hello.", closing: "Best," } }],
   ])("changing only the %s leaves everything else as it was", async (_, patch) => {
     const { alice: a } = await alice();
     const job = await addJob(a);
@@ -112,16 +101,87 @@ describe("changing settings", () => {
     expect(r.target.posting).toHaveLength(50_000);
   });
 
-  test("the address can be one of yours, your default (unset) or none", async () => {
+});
+
+describe("cover letter", () => {
+  const letter = { to: "Pat Lee\nAcme", greeting: "Dear Pat,", body: "One.\n\nTwo.", closing: "Best," };
+
+  test("a resume starts without one; it's saved, replaced and removed", async () => {
     const { alice: a } = await alice();
-    const [home, work] = await withAddresses(a, ["Portland, OR", "Seattle, WA"]);
     const id = await newResume(a);
-    expect((await resume(a, id)).addressId).toBeUndefined();
-    await a.mutation(api.resumes.update, { id, addressId: work });
-    expect((await resume(a, id)).addressId).toBe(work);
-    await a.mutation(api.resumes.update, { id, addressId: null });
-    expect((await resume(a, id)).addressId).toBeNull();
-    expect(home).toBeDefined();
+    expect((await resume(a, id)).letter).toBeUndefined();
+    await a.mutation(api.resumes.update, { id, letter });
+    expect((await resume(a, id)).letter).toEqual(letter);
+    await a.mutation(api.resumes.update, { id, letter: { ...letter, body: "Rewritten." } });
+    expect((await resume(a, id)).letter?.body).toBe("Rewritten.");
+    await a.mutation(api.resumes.update, { id, letter: null });
+    expect((await resume(a, id)).letter).toBeUndefined();
+  });
+
+  test("other changes leave it alone, and it leaves the resume alone", async () => {
+    const { alice: a } = await alice();
+    const job = await addJob(a);
+    const id = await newResume(a, [{ itemId: job.id }]);
+    await a.mutation(api.resumes.update, { id, letter });
+    await a.mutation(api.resumes.update, { id, paper: "a4" });
+    await a.mutation(api.resumes.setPicks, { id, picks: [] });
+    const r = await resume(a, id);
+    expect(r.letter).toEqual(letter);
+    expect(r.paper).toBe("a4");
+  });
+
+  test("keeps spaces and new lines as typed, and cuts very long text", async () => {
+    const { alice: a } = await alice();
+    const id = await newResume(a);
+    await a.mutation(api.resumes.update, {
+      id,
+      letter: { to: "t".repeat(900), greeting: "Dear  team, ", body: "b".repeat(25_000), closing: "Best,\n" },
+    });
+    const l = (await resume(a, id)).letter!;
+    expect(l.to).toHaveLength(500);
+    expect(l.body).toHaveLength(20_000);
+    expect(l.greeting).toBe("Dear  team, ");
+    expect(l.closing).toBe("Best,\n");
+  });
+
+  test("a letter missing a part is refused", async () => {
+    const { alice: a } = await alice();
+    const id = await newResume(a);
+    await expect(a.mutation(api.resumes.update, { id, letter: { to: "", greeting: "", body: "x" } as never })).rejects.toThrow();
+  });
+});
+
+describe("section order", () => {
+  test("a new resume has none saved, so it prints in the default order", async () => {
+    const { alice: a } = await alice();
+    expect((await resume(a, await newResume(a))).sections).toBeUndefined();
+  });
+
+  test("is saved on create and on update, without repeats", async () => {
+    const { alice: a } = await alice();
+    const id = await a.mutation(api.resumes.create, { title: "x", target: noTarget, sections: ["experience", "skill"] });
+    expect((await resume(a, id)).sections).toEqual(["experience", "skill"]);
+    await a.mutation(api.resumes.update, { id, sections: ["education", "skill", "education", "project"] });
+    expect((await resume(a, id)).sections).toEqual(["education", "skill", "project"]);
+  });
+
+  test("only section kinds are allowed: summaries and links print in the header", async () => {
+    const { alice: a } = await alice();
+    const id = await newResume(a);
+    for (const kind of ["summary", "link", "nonsense"])
+      await expect(a.mutation(api.resumes.update, { id, sections: [kind as never] })).rejects.toThrow();
+  });
+
+  test("changing it counts as an edit and leaves picks alone", async () => {
+    const { alice: a } = await alice();
+    const job = await addJob(a);
+    const id = await newResume(a, [{ itemId: job.id }]);
+    const before = await resume(a, id);
+    await new Promise((r) => setTimeout(r, 5));
+    await a.mutation(api.resumes.update, { id, sections: ["project"] });
+    const after = await resume(a, id);
+    expect(after.updatedAt).toBeGreaterThan(before.updatedAt);
+    expect(after.picks).toEqual(before.picks);
   });
 });
 
@@ -192,11 +252,21 @@ describe("duplicate, delete and undo", () => {
       target: { role: "Engineer", company: "Acme", posting: "" },
       template: "modern",
       paper: "a4",
+      sections: ["project", "experience"],
       picks: [{ itemId: job.id, by: "you", bullets: [job.bullets[1]] }],
     });
+    const letter = { to: "Acme", greeting: "Dear team,", body: "Hello.", closing: "Best," };
+    await a.mutation(api.resumes.update, { id, letter });
     const copy = await a.mutation(api.resumes.duplicate, { id });
     const c = await resume(a, copy);
-    expect(c).toMatchObject({ title: "Original (copy)", template: "modern", paper: "a4", picks: { [job.id]: { bullets: [job.bullets[1]] } } });
+    expect(c).toMatchObject({
+      title: "Original (copy)",
+      template: "modern",
+      paper: "a4",
+      sections: ["project", "experience"],
+      letter,
+      picks: { [job.id]: { bullets: [job.bullets[1]] } },
+    });
 
     await a.mutation(api.resumes.setPicks, { id: copy, picks: [] });
     expect((await resume(a, id)).picks).toEqual({ [job.id]: { by: "you", bullets: [job.bullets[1]] } });
@@ -219,9 +289,11 @@ describe("duplicate, delete and undo", () => {
       title: "Main",
       target: { role: "Engineer", company: "Acme", posting: "Go" },
       template: "compact",
+      sections: ["education", "experience"],
       picks: [{ itemId: job.id, by: "ai", bullets: [job.bullets[0]], reason: "Most recent role" }],
     });
     await a.mutation(api.resumes.setDefault, { id });
+    await a.mutation(api.resumes.update, { id, letter: { to: "Acme", greeting: "Hi,", body: "Hello.", closing: "Best," } });
     const removed = await a.mutation(api.resumes.remove, { id });
     expect((await a.query(api.library.get, {}))!.profile!.defaultResumeId).toBeNull();
 
@@ -229,6 +301,8 @@ describe("duplicate, delete and undo", () => {
     expect(await resume(a, back)).toMatchObject({
       title: "Main",
       template: "compact",
+      sections: ["education", "experience"],
+      letter: { to: "Acme", body: "Hello." },
       target: { posting: "Go" },
       picks: { [job.id]: { by: "ai", bullets: [job.bullets[0]], reason: "Most recent role" } },
     });
@@ -251,24 +325,6 @@ describe("duplicate, delete and undo", () => {
 
     const back = await a.mutation(api.resumes.restore, { removed });
     expect((await resume(a, back)).picks).toEqual({ [keep.id]: { by: "you", bullets: [keep.bullets[0]] } });
-  });
-
-  test("undo falls back to the default address if the chosen one was deleted", async () => {
-    const { alice: a } = await alice();
-    const [, work] = await withAddresses(a, ["Portland, OR", "Seattle, WA"]);
-    const id = await newResume(a);
-    await a.mutation(api.resumes.update, { id, addressId: work });
-    const removed = await a.mutation(api.resumes.remove, { id });
-    const lib = (await a.query(api.library.get, {}))!;
-    await a.mutation(api.account.saveProfile, {
-      name: "Alice",
-      headline: "",
-      email: "",
-      phone: "",
-      addresses: [{ id: lib.profile!.addresses[0].id, label: "", text: "Portland, OR", isDefault: true }],
-    });
-    const back = await a.mutation(api.resumes.restore, { removed });
-    expect((await resume(a, back)).addressId).toBeUndefined();
   });
 });
 

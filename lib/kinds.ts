@@ -1,4 +1,4 @@
-import type { Item, ItemKind } from "./types";
+import type { Item, ItemKind, Resume, SectionKind } from "./types";
 
 type KindMeta = {
   /** Section heading, in the library and on the resume. */
@@ -69,16 +69,52 @@ export const LIBRARY_ORDER: ItemKind[] = [
   "link",
 ];
 
-/** Order of sections on the printed resume (links and summary sit in the header). */
-export const RESUME_ORDER: ItemKind[] = [
-  "experience",
-  "project",
+/** Where sections print on a resume that hasn't been reordered (links and summary sit in the header). */
+export const SECTION_ORDER: SectionKind[] = [
   "skill",
   "education",
+  "experience",
+  "project",
   "certification",
   "achievement",
   "volunteering",
 ];
+
+export function isSectionKind(kind: string): kind is SectionKind {
+  return (SECTION_ORDER as string[]).includes(kind);
+}
+
+/**
+ * A resume's section order, complete: its saved order (unknown kinds and repeats dropped),
+ * then any section it doesn't mention, in the default order.
+ */
+export function sectionOrder(resume: Pick<Resume, "sections">): SectionKind[] {
+  const saved = [...new Set(resume.sections ?? [])].filter(isSectionKind);
+  return [...saved, ...SECTION_ORDER.filter((k) => !saved.includes(k))];
+}
+
+/**
+ * Reorder when only some sections are on screen: `shown` is the new order of the ones on
+ * screen. Each hidden section stays just after whichever section it followed before.
+ */
+export function mergeOrder(order: SectionKind[], shown: SectionKind[]): SectionKind[] {
+  const visible = new Set(shown);
+  const next = [...shown];
+  order.forEach((kind, i) => {
+    if (visible.has(kind)) return;
+    const before = order.slice(0, i).reverse().find((k) => next.includes(k));
+    next.splice(before ? next.indexOf(before) + 1 : 0, 0, kind);
+  });
+  return next;
+}
+
+/** Move one item in a list from one index to another. */
+export function move<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list];
+  const [it] = next.splice(from, 1);
+  next.splice(to, 0, it);
+  return next;
+}
 
 /** The line a person recognises an item by. */
 export function itemTitle(item: Item): string {
