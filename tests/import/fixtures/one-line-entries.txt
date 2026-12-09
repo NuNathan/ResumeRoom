@@ -1,0 +1,24 @@
+Alex Kim | alex@kim.dev | (415) 555-0199 | github.com/alexkim
+
+Experience
+Data Analyst at Lyft (2021–2023), San Francisco, CA
+• Built churn model that informed $2M retention budget
+• Automated weekly KPI reports in SQL and Python
+Research Assistant, Stanford University | Sep 2019 - Jun 2021
+• Cleaned and analyzed survey data for 3 published papers
+
+Projects
+Citibike Forecast – LSTM model predicting dock availability (github.com/alexkim/citibike)
+Budget Buddy: personal finance tracker in React Native, 2020
+
+Education
+M.S. Statistics, Stanford University, 2021
+B.A. Economics, UC Berkeley, 2019
+
+Technical Skills
+Languages: Python, R, SQL
+Tools: Tableau, dbt, Airflow, Git
+
+Awards
+Dean's List (2018, 2019)
+Kaggle Competition Silver Medal, 2020

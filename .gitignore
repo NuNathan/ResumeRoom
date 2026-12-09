@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/tests/e2e/.results
+/playwright-report
+/blob-report
 
 # next.js
 /.next/

@@ -185,12 +185,10 @@ export function pickForJob(items: Item[], posting: string, role: string): PickRe
     if (!next) break;
     current = next;
   }
-  Object.keys(picks).forEach((k) => delete picks[k]);
-  Object.assign(picks, current);
-
-  const pickedIds = Object.keys(picks);
+  // `current` is `picks` itself when nothing needed trimming, so return it rather than copy over.
+  const pickedIds = Object.keys(current);
   return {
-    picks,
+    picks: current,
     matched: terms.map(display),
     considered: items.length,
     matching: pickedIds.filter((pid) => (scored.get(pid)?.hits.length ?? 0) > 0).length,

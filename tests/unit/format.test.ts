@@ -1,0 +1,71 @@
+import { describe, expect, test } from "vitest";
+import { formatMonth, formatRange, plural, relativeTime, stripProtocol, uid } from "@/lib/format";
+import { pdfFilename } from "@/lib/download";
+
+describe("formatMonth", () => {
+  test.each([
+    ["2021-03", "Mar 2021"],
+    ["2021-12", "Dec 2021"],
+    ["2019", "2019"],
+    ["", ""],
+    [null, ""],
+    [undefined, ""],
+  ])("%s → %s", (input, out) => expect(formatMonth(input)).toBe(out));
+});
+
+describe("formatRange", () => {
+  test.each([
+    ["2020-01", null, "Jan 2020 – Present"],
+    ["2020-01", "2022-06", "Jan 2020 – Jun 2022"],
+    ["2020-01", undefined, "Jan 2020"],
+    ["2020-01", "2020-01", "Jan 2020"],
+    [undefined, "2021", "2021"],
+    [undefined, undefined, ""],
+    ["2019", "2021", "2019 – 2021"],
+  ])("%s to %s → %s", (start, end, out) => expect(formatRange(start, end)).toBe(out));
+});
+
+describe("relativeTime", () => {
+  const now = Date.UTC(2026, 5, 15, 12);
+  test.each([
+    [now - 10_000, "just now"],
+    [now - 5 * 60_000, "5 min ago"],
+    [now - 60 * 60_000, "1 hour ago"],
+    [now - 3 * 3_600_000, "3 hours ago"],
+    [now - 24 * 3_600_000, "yesterday"],
+    [now - 5 * 86_400_000, "5 days ago"],
+    [now + 60_000, "just now"],
+  ])("%i → %s", (ts, out) => expect(relativeTime(ts, now)).toBe(out));
+
+  test("older than a month shows the date", () => {
+    expect(relativeTime(now - 90 * 86_400_000, now)).toMatch(/2026/);
+  });
+});
+
+test("plural", () => {
+  expect(plural(1, "item")).toBe("1 item");
+  expect(plural(0, "item")).toBe("0 items");
+  expect(plural(2, "is", "are")).toBe("2 are");
+});
+
+test("stripProtocol", () => {
+  expect(stripProtocol("https://github.com/a/")).toBe("github.com/a");
+  expect(stripProtocol("http://x.dev")).toBe("x.dev");
+  expect(stripProtocol("x.dev")).toBe("x.dev");
+});
+
+test("uid is prefixed and unique", () => {
+  const ids = new Set(Array.from({ length: 1000 }, () => uid("i")));
+  expect(ids.size).toBe(1000);
+  for (const id of ids) expect(id).toMatch(/^i_[a-z0-9]+$/);
+});
+
+describe("pdfFilename", () => {
+  test.each([
+    ["Alex Kim", "Frontend roles", "alex-kim-frontend-roles.pdf"],
+    ["José Núñez", "Résumé #2", "jos-n-ez-r-sum-2.pdf"],
+    ["", "Design", "design.pdf"],
+    ["", "", "resume.pdf"],
+    ["  --  ", "!!!", "resume.pdf"],
+  ])("%j + %j → %s", (name, title, out) => expect(pdfFilename(name, title)).toBe(out));
+});

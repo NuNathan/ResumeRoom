@@ -1,0 +1,28 @@
+Sam Okafor
+Backend Engineer at Stripe
+Dublin, Ireland
+
+About
+I build reliable payment systems and care a lot about observability, on-call health and clear docs.
+
+Experience
+Software Engineer
+Stripe
+Jan 2020 - Present · 4 yrs 11 mos
+Dublin, Ireland
+Built the retry scheduler for card payments.
+Led the migration of ledger writes to a new storage engine.
+
+Junior Developer
+Intercom
+Sep 2017 - Dec 2019 · 2 yrs 4 mos
+Dublin, Ireland
+Worked on the messenger API.
+
+Education
+Trinity College Dublin
+BA (Mod), Computer Science
+2013 - 2017
+
+Skills
+Go · Kotlin · PostgreSQL · Kafka · Kubernetes

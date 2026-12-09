@@ -1,0 +1,34 @@
+JANE DOE
+Product Designer
+jane.doe@example.com | 555-123-4567 | Austin, TX | linkedin.com/in/janedoe | janedoe.design
+
+SUMMARY
+Product designer with six years of experience turning messy workflows into simple tools. Comfortable from research through to shipped pixels.
+
+PROFESSIONAL EXPERIENCE
+Acme Corp — Austin, TX
+Senior Product Designer	Jan 2021 – Present
+- Led the redesign of the billing dashboard, cutting support tickets by 30%
+- Ran research sessions with 40 customers and turned the findings into a
+  roadmap the whole team used
+- Mentored two junior designers
+
+Globex Inc.
+Product Designer, 06/2018 - 12/2020
+* Shipped the first mobile app, rated 4.8 in the App Store
+* Built the design system used across three products
+
+EDUCATION
+University of Texas at Austin
+Bachelor of Fine Arts in Design, 2018
+
+SKILLS
+Figma, Sketch, Prototyping, User Research, Usability Testing
+Languages: English, Spanish
+
+CERTIFICATIONS
+Google UX Design Certificate (2020)
+Certified Usability Analyst - Human Factors International, 2019
+
+REFERENCES
+Available upon request

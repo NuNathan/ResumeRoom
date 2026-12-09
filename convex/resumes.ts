@@ -103,10 +103,11 @@ export const update = mutation({
     const userId = await requireUser(ctx);
     await getOwned(ctx, userId, "resumes", id);
     await checkAddress(ctx, userId, fields.addressId);
+    // patch() removes a field set to undefined, so only name the fields that were sent.
     await ctx.db.patch("resumes", id, {
       ...fields,
-      title: fields.title === undefined ? undefined : cleanText(fields.title, 300),
-      target: fields.target && cleanTarget(fields.target),
+      ...(fields.title !== undefined && { title: cleanText(fields.title, 300) }),
+      ...(fields.target !== undefined && { target: cleanTarget(fields.target) }),
       updatedAt: Date.now(),
     });
     return null;

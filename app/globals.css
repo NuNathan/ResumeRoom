@@ -211,6 +211,8 @@ dialog.modal {
   box-shadow: var(--shadow-float);
   width: min(100% - 2rem, var(--modal-w, 36rem));
   max-height: min(100dvh - 2rem, 52rem);
+  /* The body scrolls inside; without this the dialog can show a second scrollbar. */
+  overflow: hidden;
   opacity: 1;
   transform: none;
   transition:
