@@ -16,6 +16,25 @@ Use `.env.local` for local development and the frontend host's environment setti
 after changes. The terms are governed by Alberta law. After changing either page, update the date in
 `app/(policies)/policy-document.tsx`.
 
+## License
+
+The code is under the [Functional Source License, Version 1.1, MIT Future License](LICENSE.md) (`FSL-1.1-MIT`).
+In plain words:
+
+- **You can** use, copy, change and share it for anything except a competing commercial product: run it yourself,
+  learn from it, use it at work, build something different on it, or help a client set it up.
+- **You can't** offer it, or something substantially like it, as a paid or otherwise commercial service that
+  competes with Resume Room.
+- **Two years after** each version is published, that version is also available under the plain MIT license, with
+  no restriction at all.
+- **The name and logo aren't licensed.** "Resume Room" and its logo identify this project; a copy or fork must use
+  its own name.
+
+Copyright 2026 Nathan Campbell. Contributions are accepted under the same license.
+
+Not covered by that license: the fonts in `public/fonts` (IBM Plex Sans and Source Serif 4) are under the SIL Open
+Font License 1.1, with their licenses next to them; the npm packages keep their own licenses.
+
 ## Backend setup
 
 The Convex deployment won't accept a push until these are set (`npx convex env set NAME value`):

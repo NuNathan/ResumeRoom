@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PRIVACY_PATH, TERMS_PATH, policyLinkClass } from "@/components/policy-links";
+import { LICENSE_URL, PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } from "@/components/policy-links";
 import { PolicyContact, PolicyDocument, operatorName, type PolicySection } from "../policy-document";
 
 export const metadata: Metadata = {
@@ -65,7 +65,7 @@ const sections: PolicySection[] = [
           <li>access or try to access other people’s accounts or data;</li>
           <li>get around billing, usage limits, or security measures;</li>
           <li>use bots, scraping, or other automated means to access the service, or overload it;</li>
-          <li>copy, resell, or reverse engineer the service;</li>
+          <li>resell or share access to the service or to your account;</li>
           <li>use it to create false, misleading, or fraudulent application materials, or to upload harmful or illegal content.</li>
         </ul>
       </>
@@ -137,10 +137,26 @@ const sections: PolicySection[] = [
     ),
   },
   {
+    id: "source-code",
+    title: "Source code and the Resume Room name",
+    content: (
+      <>
+        <p>
+          Resume Room’s source code is public on <a href={SOURCE_URL} className={policyLinkClass}>GitHub</a> under the{" "}
+          <a href={LICENSE_URL} className={policyLinkClass}>Functional Source License (FSL-1.1-MIT)</a>. That license, not
+          these terms, governs what you may do with the code: you may use, change, and share it for any purpose except
+          offering a competing commercial product, and each version becomes available under the MIT license two years after
+          it is published.
+        </p>
+        <p>These terms govern your use of the Resume Room service on this website. The code license doesn’t cover your content or anyone else’s, and it gives no right to use the Resume Room name or logo, which identify our service. A copy or fork of the code must use its own name.</p>
+      </>
+    ),
+  },
+  {
     id: "general",
     title: "General",
     content: (
-      <p>These terms and the Privacy Policy are the whole agreement between you and us about Resume Room. If we don’t enforce a term right away, we can still enforce it later. You can’t transfer this agreement to someone else; we may transfer it to a new operator of Resume Room, who must honour it.</p>
+      <p>These terms and the Privacy Policy are the whole agreement between you and us about the Resume Room service (the source code license, above, covers the code). If we don’t enforce a term right away, we can still enforce it later. You can’t transfer this agreement to someone else; we may transfer it to a new operator of Resume Room, who must honour it.</p>
     ),
   },
   {

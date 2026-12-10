@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { PRIVACY_PATH, TERMS_PATH, policyLinkClass } from "@/components/policy-links";
+import { LICENSE_URL, PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } from "@/components/policy-links";
 // ui.tsx is a client module: its components can be rendered here, but its functions (cx) can't be called.
 import { Logo } from "@/components/ui";
 
@@ -111,6 +111,10 @@ export function PolicyDocument({
             </div>
           </div>
         </article>
+        <footer className="mt-6 px-2 text-center text-sm text-ink-2">
+          © 2026 {operatorName}. Resume Room’s <a href={SOURCE_URL} className={policyLinkClass}>source code</a> is available under the{" "}
+          <a href={LICENSE_URL} className={policyLinkClass}>FSL-1.1-MIT license</a>.
+        </footer>
       </main>
     </div>
   );

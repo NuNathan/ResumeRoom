@@ -11,7 +11,7 @@ import type { Billing } from "@/lib/types";
 import { plural } from "@/lib/format";
 import { useApp, useSignOut } from "./app-shell";
 import { PlanChoices, day, useStripeLink } from "./plans";
-import { PRIVACY_PATH, TERMS_PATH, policyLinkClass } from "./policy-links";
+import { PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } from "./policy-links";
 import { Button, ConfirmDialog, Field, toast } from "./ui";
 
 export function Account() {
@@ -64,6 +64,7 @@ export function Account() {
         <nav aria-label="Policies" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-rule pt-4 text-sm">
           <Link href={PRIVACY_PATH} className={policyLinkClass}>Privacy Policy</Link>
           <Link href={TERMS_PATH} className={policyLinkClass}>Terms of Service</Link>
+          <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" className={policyLinkClass}>Source code</a>
         </nav>
       </section>
 
