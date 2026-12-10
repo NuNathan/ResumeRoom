@@ -21,7 +21,7 @@ const sections: PolicySection[] = [
         <ul className="list-disc space-y-2 pl-5">
           <li><strong className="text-ink">Account and profile.</strong> Your name, email address, a securely hashed password if you sign up with email, and any contact details you add to your profile. If you use Google sign-in, we receive the basic Google account information described in <a href="#google-user-data" className={policyLinkClass}>Information from your Google account</a>.</li>
           <li><strong className="text-ink">Career and application content.</strong> The experience, education, skills, and other items you save, along with your resumes, cover letters, job descriptions, job links, and company details.</li>
-          <li><strong className="text-ink">Billing and usage.</strong> Your plan, subscription status, Stripe customer and subscription identifiers, and how many AI runs you have used. We don’t receive or store your full card number.</li>
+          <li><strong className="text-ink">Billing and usage.</strong> What you’ve bought (the pack, amount, date and Stripe’s receipt link), your Stripe customer and payment identifiers, and how many AI applications you have left. We don’t receive or store your full card number.</li>
           <li><strong className="text-ink">Technical information.</strong> Your IP address and basic browser details, used to keep you signed in, protect accounts, and limit repeated attempts. We also keep service records such as errors and AI usage to run and troubleshoot the service.</li>
         </ul>
         <p>Resume imports are read in your browser. The original file stays on your device; only the items you choose to save are stored in your account.</p>
@@ -87,7 +87,7 @@ const sections: PolicySection[] = [
     title: "How we use and share information",
     content: (
       <>
-        <p>We use your information to sign you in, save and sync your work, provide the features you ask for, manage your subscription, answer your requests, and keep the service reliable and secure.</p>
+        <p>We use your information to sign you in, save and sync your work, provide the features you ask for, process your purchases, answer your requests, and keep the service reliable and secure.</p>
         <p>We don’t sell your personal information, and we don’t use it for advertising. We share it only with the service providers that run parts of Resume Room for us, and only as needed for that work:</p>
         <ul className="list-disc space-y-2 pl-5">
           <li><strong className="text-ink">Convex</strong> and our website host run the app and store your account and content.</li>

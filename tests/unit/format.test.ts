@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { addWorkMode, degreeTitle, formatMonth, formatRange, plural, relativeTime, stripProtocol, uid, workMode } from "@/lib/format";
+import { addWorkMode, degreeTitle, educationRows, formatMonth, formatRange, plural, relativeTime, stripProtocol, uid, workMode } from "@/lib/format";
 import { pdfFilename } from "@/lib/download";
 
 describe("degreeTitle", () => {
@@ -13,6 +13,18 @@ describe("degreeTitle", () => {
     [{ degree: "BSc (Hons)", major: "Physics" }, "BSc in Physics (Hons)"],
   ])("%j reads %j", (item, want) => {
     expect(degreeTitle(item)).toBe(want);
+  });
+});
+
+describe("educationRows", () => {
+  test.each([
+    [{ degree: "BSc", major: "Physics", school: "MIT" }, { title: "BSc in Physics", under: "MIT" }],
+    // No school: nothing under the degree.
+    [{ degree: "BSc", school: " " }, { title: "BSc" }],
+    // No degree or major: the school is the title.
+    [{ degree: "", major: "", school: "MIT" }, { title: "MIT" }],
+  ])("%j prints as %j", (item, want) => {
+    expect(educationRows(item)).toEqual(want);
   });
 });
 

@@ -250,8 +250,17 @@ describe("the library as Claude reads it", () => {
     expect(text).toContain("i2 skill: Go (Languages) {part of its group's paragraph}");
     expect(text).toContain('i3 summary "Frontend": I build fast UI. {1 line}');
     // Education's lines aren't bullets, so they aren't counted one by one.
-    expect(text).toContain("{1 line; any lines picked share 1 more, not bullets}");
+    expect(text).toContain("{title row and school: 2 lines; any lines picked share 1 more, not bullets}");
     expect(text).toContain("    i4.1: Dean's list");
+  });
+
+  test("education counts the school's line only when there's a school to print", () => {
+    const fit = resumeFit("classic", "letter");
+    const edu = (over: Partial<LibraryItem & { kind: "education" }>): LibraryItem => ({ id: iid("edu"), kind: "education", tags: [], degree: "B.S.", school: "State", bullets: [], ...over });
+    const room = (item: LibraryItem) => libraryText([item], aliases([item]), fit);
+    expect(room(edu({ school: "" }))).toContain("i1 education: B.S. {title row and school: 1 line;");
+    expect(room(edu({ degree: "", school: "MIT" }))).toContain("i1 education: MIT {title row and school: 1 line;");
+    expect(room(edu({}))).toContain("i1 education: B.S., State {title row and school: 2 lines;");
   });
 
   test("the picker is told the page's room, the costs and the order sections print in", () => {

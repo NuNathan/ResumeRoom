@@ -1,4 +1,4 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { StripeSubscriptions } from "@convex-dev/stripe";
 import Stripe from "stripe";
@@ -15,42 +15,30 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { subscriptionStatus } from "./validators";
 import { accountEmail } from "./model";
-import { CURRENCY, PLANS } from "./plans";
+import { CURRENCY, PACKS } from "./packs";
 
 /*
- * Monthly plans that pay for AI, through Stripe.
+ * Packs of AI applications, each bought once through Stripe Checkout. No subscriptions.
  *
- *   - Without a plan, everything but AI is free. With one, each AI application takes one
- *     of the plan's runs for the month: "Let AI choose" (with or without the letter) costs 1,
- *     and covers that resume's next AI letter; a rewrite of either costs 1 more. Reading the
- *     job post costs nothing. A run that fails gives its run back.
- *   - Accounts set to `unlimited` (an admin override) use AI without a plan or a count.
- *   - Stripe is the source of truth. Its webhooks (convex/http.ts) call `syncFromStripe`,
- *     which reads the subscription fresh from Stripe and updates the person's `billing` row
- *     through `syncSubscription`. A read older than the row's is ignored.
+ *   - Everything but AI is free. AI takes from the person's balance: "Let AI choose" (with or
+ *     without the letter) costs 1 and covers that resume's next AI letter; a rewrite of either
+ *     costs 1 more. Reading the job post costs nothing, once they've bought a pack. A run that
+ *     fails gives its AI application back. Packs add up and never expire.
+ *   - Users set to `unlimited` (an admin override on the `users` row, see setUnlimited) use AI
+ *     without buying or counting, and need no billing row at all.
+ *   - A purchase is added once Stripe says its checkout is paid: by Stripe's webhook
+ *     (convex/http.ts) and by the account page on the way back from checkout (confirmCheckout),
+ *     whichever comes first. Both read the checkout fresh from Stripe and go through
+ *     `addPurchase`, which adds each checkout once.
+ *   - A refund made in Stripe takes back the AI applications it paid for, as many as are left.
  *
- * One-time setup, once STRIPE_SECRET_KEY is set: `npx convex run billing:setupStripe`
- * creates a product and monthly price per tier and the customer portal's settings in Stripe,
- * and fills in the `plans` table.
+ * One-time setup, once STRIPE_SECRET_KEY is set: `npx convex run billing:setupStripe` creates
+ * a product and one-time price per pack in Stripe and fills in the `packs` table.
  */
 
 /** Marks what setupStripe made in Stripe, so running it again finds it instead of making more. */
 const APP = "resume-room";
-
-/** Statuses in which the plan's AI can be used. Past due: Stripe is still retrying the card. */
-const LIVE = new Set<SubscriptionStatus>(["active", "trialing", "past_due"]);
-/** Statuses a subscription never leaves. Any other can still become live and bill the card. */
-const ENDED = new Set<SubscriptionStatus>(["canceled", "incomplete_expired"]);
-/** Stripe's status as it gave it: a status this code doesn't know is neither live nor ended. */
-const isLive = (status: string) => LIVE.has(status as SubscriptionStatus);
-const isEnded = (status: string) => ENDED.has(status as SubscriptionStatus);
-
-type SubscriptionStatus = Infer<typeof subscriptionStatus>;
-const STATUSES: SubscriptionStatus[] = ["incomplete", "incomplete_expired", "trialing", "active", "past_due", "canceled", "unpaid", "paused"];
-
-const ALREADY = "You already have a plan. Change it with Manage subscription.";
 
 /** The id of something Stripe gives either as an id or expanded. */
 const idOf = (x: string | { id?: string } | null | undefined) => (typeof x === "string" ? x : (x?.id ?? null));
@@ -72,87 +60,80 @@ const billingOf = (ctx: QueryCtx | MutationCtx, userId: Id<"users">) =>
     .withIndex("by_userId", (q) => q.eq("userId", userId))
     .unique();
 
+const emptyBilling = (userId: Id<"users">) => ({ userId, credits: 0, creditsBought: 0, updatedAt: Date.now() });
+
+/** Whether the admin override gives the person unlimited AI. */
+const isUnlimited = async (ctx: QueryCtx | MutationCtx, userId: Id<"users">) => !!(await ctx.db.get("users", userId))?.unlimited;
+
 /* ---------------------------------------------------------------- using AI */
 
 /**
- * Whether the person can use AI for `runs` AI applications, changing nothing. "plan" when they
- * can't: no plan, or not enough left this month; the page then offers the plans. Zero runs still
- * needs a plan. Otherwise, whether they're unlimited (nothing is counted then).
+ * Whether the person can use AI for `runs` AI applications, changing nothing. "buy" when they
+ * can't: not enough left, or (for a step that costs nothing) they have none left and have never
+ * bought a pack. Given ones (giveCredits) count as having some. The page then offers the packs.
+ * Otherwise, whether they're unlimited (nothing is counted then).
  */
-export async function canUseAi(ctx: QueryCtx | MutationCtx, userId: Id<"users">, runs: number): Promise<"plan" | { unlimited: boolean }> {
+export async function canUseAi(ctx: QueryCtx | MutationCtx, userId: Id<"users">, runs: number): Promise<"buy" | { unlimited: boolean }> {
+  if (await isUnlimited(ctx, userId)) return { unlimited: true };
   const b = await billingOf(ctx, userId);
-  if (b?.unlimited) return { unlimited: true };
-  if (!b?.paying || b.runsUsed + runs > b.runsPerMonth) return "plan";
+  if (!b || (runs > 0 ? b.credits < runs : b.credits <= 0 && b.creditsBought <= 0)) return "buy";
   return { unlimited: false };
 }
 
-/** Take `runs` from the person's plan, once canUseAi has said yes. Returns how many were taken. */
+/**
+ * Take `runs` from the person's balance, once canUseAi has said yes and they aren't unlimited.
+ * Returns how many were taken.
+ */
 export async function takeRuns(ctx: MutationCtx, userId: Id<"users">, runs: number): Promise<number> {
   const b = await billingOf(ctx, userId);
-  if (!b || b.unlimited || runs <= 0) return 0;
-  await ctx.db.patch("billing", b._id, { runsUsed: b.runsUsed + runs, updatedAt: Date.now() });
+  if (!b || runs <= 0) return 0;
+  await ctx.db.patch("billing", b._id, { credits: b.credits - runs, updatedAt: Date.now() });
   return runs;
 }
 
-/** Give back what a failed run took, if it was taken in the current period. */
+/**
+ * Give back what a failed run took. A refund made since the run started that found the balance
+ * short counted the run's AI applications as used, so those don't come back (see takeBackRefund).
+ */
 export async function giveBack(ctx: MutationCtx, userId: Id<"users">, runs: number, startedAt: number) {
   if (runs <= 0) return;
   const b = await billingOf(ctx, userId);
-  if (!b || startedAt < b.periodStart) return;
-  await ctx.db.patch("billing", b._id, { runsUsed: Math.max(0, b.runsUsed - runs), updatedAt: Date.now() });
+  if (!b) return;
+  const refunded = b.refundShortfall && b.refundShortfallAt !== undefined && startedAt <= b.refundShortfallAt ? Math.min(runs, b.refundShortfall) : 0;
+  await ctx.db.patch("billing", b._id, {
+    credits: b.credits + runs - refunded,
+    ...(refunded > 0 && { refundShortfall: b.refundShortfall! - refunded }),
+    updatedAt: Date.now(),
+  });
 }
 
-/** What the account page and the AI buttons show. Null without a plan or override. */
+/** What the account page and the AI buttons show. Null for someone who has never bought or been given AI. */
 export async function billingSummary(ctx: QueryCtx, userId: Id<"users">) {
+  const unlimited = await isUnlimited(ctx, userId);
   const b = await billingOf(ctx, userId);
-  if (!b) return null;
-  const plan = b.planId ? await ctx.db.get("plans", b.planId) : null;
-  return {
-    unlimited: b.unlimited,
-    paying: b.paying,
-    plan: plan ? { key: plan.key, name: plan.name } : null,
-    runsPerMonth: b.runsPerMonth,
-    runsUsed: b.runsUsed,
-    billingDate: b.billingDate,
-    status: b.subscriptionStatus ?? null,
-    cancelAtPeriodEnd: b.cancelAtPeriodEnd ?? false,
-    /** Whether there's a Stripe customer, so "Manage subscription" has somewhere to go. */
-    customer: !!b.stripeCustomerId,
-  };
+  if (!b && !unlimited) return null;
+  return { unlimited, credits: b?.credits ?? 0, creditsBought: b?.creditsBought ?? 0 };
 }
 
-export const billingSummaryValidator = v.union(
-  v.null(),
-  v.object({
-    unlimited: v.boolean(),
-    paying: v.boolean(),
-    plan: v.union(v.null(), v.object({ key: v.string(), name: v.string() })),
-    runsPerMonth: v.number(),
-    runsUsed: v.number(),
-    billingDate: v.number(),
-    status: v.union(v.null(), subscriptionStatus),
-    cancelAtPeriodEnd: v.boolean(),
-    customer: v.boolean(),
-  }),
-);
+export const billingSummaryValidator = v.union(v.null(), v.object({ unlimited: v.boolean(), credits: v.number(), creditsBought: v.number() }));
 
-/* ---------------------------------------------------------------- plans */
+/* ---------------------------------------------------------------- packs and purchases */
 
-/** The tiers on offer, cheapest first. `ready` is false until setupStripe has run. */
-export const plans = query({
+/** The packs on sale, cheapest first. `ready` is false until setupStripe has run. */
+export const packs = query({
   args: {},
   returns: v.array(
-    v.object({ key: v.string(), name: v.string(), runsPerMonth: v.number(), priceCents: v.number(), currency: v.string(), ready: v.boolean() }),
+    v.object({ key: v.string(), name: v.string(), credits: v.number(), priceCents: v.number(), currency: v.string(), ready: v.boolean() }),
   ),
   handler: async (ctx) => {
-    const rows = await ctx.db.query("plans").take(20);
+    const rows = await ctx.db.query("packs").take(20);
     return rows
       .filter((p) => p.active)
       .sort((a, b) => a.order - b.order)
       .map((p) => ({
         key: p.key,
         name: p.name,
-        runsPerMonth: p.runsPerMonth,
+        credits: p.credits,
         priceCents: p.priceCents,
         currency: p.currency,
         ready: !!p.stripePriceId && !!env.STRIPE_SECRET_KEY,
@@ -160,7 +141,46 @@ export const plans = query({
   },
 });
 
-/* ---------------------------------------------------------------- checkout and portal */
+/**
+ * The signed-in person's purchases, newest first. `credits` is what each still gives, after any
+ * refund took some back; `refunded` says whether the payment was refunded in full or in part.
+ */
+export const purchases = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      id: v.id("purchases"),
+      paidAt: v.number(),
+      packName: v.union(v.string(), v.null()),
+      credits: v.number(),
+      amountCents: v.number(),
+      currency: v.string(),
+      receiptUrl: v.union(v.string(), v.null()),
+      refunded: v.union(v.literal("full"), v.literal("partial"), v.null()),
+    }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return [];
+    const rows = await ctx.db
+      .query("purchases")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(20);
+    return rows.map((p) => ({
+      id: p._id,
+      paidAt: p.paidAt,
+      packName: p.packName ?? null,
+      credits: p.credits - (p.creditsTakenBack ?? 0),
+      amountCents: p.amountCents,
+      currency: p.currency,
+      receiptUrl: p.receiptUrl ?? null,
+      refunded: !p.refundedCents ? null : p.refundedCents >= p.amountCents ? ("full" as const) : ("partial" as const),
+    }));
+  },
+});
+
+/* ---------------------------------------------------------------- checkout */
 
 /** Who's calling, for the actions below: a query passes their sign-in along. */
 export const me = internalQuery({
@@ -170,30 +190,19 @@ export const me = internalQuery({
 });
 
 export const forCheckout = internalQuery({
-  args: { userId: v.id("users"), plan: v.string() },
-  returns: v.object({
-    priceId: v.union(v.string(), v.null()),
-    paying: v.boolean(),
-    email: v.union(v.string(), v.null()),
-    name: v.string(),
-  }),
-  handler: async (ctx, { userId, plan }) => {
+  args: { userId: v.id("users"), pack: v.string() },
+  returns: v.object({ priceId: v.union(v.string(), v.null()), email: v.union(v.string(), v.null()), name: v.string() }),
+  handler: async (ctx, { userId, pack }) => {
     const row = await ctx.db
-      .query("plans")
-      .withIndex("by_key", (q) => q.eq("key", plan))
+      .query("packs")
+      .withIndex("by_key", (q) => q.eq("key", pack))
       .unique();
-    const b = await billingOf(ctx, userId);
     const profile = await ctx.db
       .query("profiles")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
     const email = await accountEmail(ctx, userId);
-    return {
-      priceId: row?.active && row.stripePriceId ? row.stripePriceId : null,
-      paying: !!b?.paying,
-      email: email ?? null,
-      name: profile?.name ?? "",
-    };
+    return { priceId: row?.active && row.stripePriceId ? row.stripePriceId : null, email: email ?? null, name: profile?.name ?? "" };
   },
 });
 
@@ -203,160 +212,56 @@ export const linkCustomer = internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, stripeCustomerId }) => {
     const b = await billingOf(ctx, userId);
-    if (b) {
-      if (b.stripeCustomerId !== stripeCustomerId) await ctx.db.patch("billing", b._id, { stripeCustomerId, updatedAt: Date.now() });
-      return null;
-    }
-    await ctx.db.insert("billing", { ...emptyBilling(userId), stripeCustomerId });
+    if (!b) await ctx.db.insert("billing", { ...emptyBilling(userId), stripeCustomerId });
+    else if (b.stripeCustomerId !== stripeCustomerId) await ctx.db.patch("billing", b._id, { stripeCustomerId, updatedAt: Date.now() });
     return null;
   },
 });
 
-const emptyBilling = (userId: Id<"users">) => ({
-  userId,
-  paying: false,
-  runsPerMonth: 0,
-  runsUsed: 0,
-  periodStart: 0,
-  billingDate: 0,
-  unlimited: false,
-  updatedAt: Date.now(),
-});
-
-/** Start a subscription: returns the Stripe Checkout page to send the person to. */
+/**
+ * Buy a pack: returns the Stripe Checkout page to send the person to. People can buy as often as
+ * they like, so two checkouts paid in two tabs are two packs, each added.
+ */
 export const checkout = action({
-  args: { plan: v.string() },
+  args: { pack: v.string() },
   returns: v.string(),
-  handler: async (ctx, { plan }) => {
+  handler: async (ctx, { pack }) => {
     const userId = await ctx.runQuery(internal.billing.me, {});
     if (userId === null) throw new ConvexError("Sign in to continue.");
-    const who = await ctx.runQuery(internal.billing.forCheckout, { userId, plan });
+    const who = await ctx.runQuery(internal.billing.forCheckout, { userId, pack });
     if (!who.priceId || !env.STRIPE_SECRET_KEY) throw new ConvexError("Payments aren't set up on this server yet.");
-    if (who.paying) throw new ConvexError(ALREADY);
     const client = stripeComponent();
     const { customerId } = await client.getOrCreateCustomer(ctx as unknown as ComponentCtx, { userId, email: who.email ?? undefined, name: who.name || undefined });
     await ctx.runMutation(internal.billing.linkCustomer, { userId, stripeCustomerId: customerId });
-    // A second subscription would bill them twice. Their billing row can be behind Stripe (the
-    // webhook may not have arrived), so Stripe is asked too.
-    const s = stripe();
-    await refuseIfSubscribed(ctx, s, customerId);
     const session = await client.createCheckoutSession(ctx as unknown as ComponentCtx, {
       priceId: who.priceId,
       customerId,
-      mode: "subscription",
+      mode: "payment",
       // Stripe fills in the session's id, so the page can confirm it (see confirmCheckout).
-      successUrl: `${site()}/account?checkout=done&session={CHECKOUT_SESSION_ID}#plan`,
-      cancelUrl: `${site()}/account#plan`,
-      subscriptionMetadata: { userId },
-      metadata: { userId },
+      successUrl: `${site()}/account?checkout=done&session={CHECKOUT_SESSION_ID}#ai`,
+      cancelUrl: `${site()}/account#ai`,
+      metadata: { userId, pack },
+      paymentIntentMetadata: { userId, pack },
     });
     if (!session.url) throw new ConvexError("Stripe didn't return a checkout page. Try again.");
-    // Only the newest checkout can be paid: one still open in another tab, or from an earlier try,
-    // would start a second subscription. Saving is one transaction, so of two checkouts made at
-    // once, the one saved second always finds the other and stops it.
-    const previous: string | null = await ctx.runMutation(internal.billing.saveCheckout, { userId, sessionId: session.sessionId });
-    if (previous && previous !== session.sessionId && (await stopCheckout(s, previous)) === "paid") {
-      // The other one was paid while this one was being made: they have a plan now.
-      await stopCheckout(s, session.sessionId);
-      throw new ConvexError(ALREADY);
-    }
     return session.url;
   },
 });
 
-/** Remember the person's newest checkout. Returns the one before it, for checkout to stop. */
-export const saveCheckout = internalMutation({
-  args: { userId: v.id("users"), sessionId: v.string() },
-  returns: v.union(v.string(), v.null()),
-  handler: async (ctx, { userId, sessionId }) => {
-    const b = await billingOf(ctx, userId);
-    if (!b) {
-      await ctx.db.insert("billing", { ...emptyBilling(userId), checkoutSessionId: sessionId });
-      return null;
-    }
-    await ctx.db.patch("billing", b._id, { checkoutSessionId: sessionId, updatedAt: Date.now() });
-    return b.checkoutSessionId ?? null;
-  },
-});
-
 /**
- * Refuse a new checkout while the customer has a subscription in Stripe that hasn't ended. A live
- * one is synced first, in case the billing row is behind. An unpaid or paused one can still come
- * back (its invoice paid, or it's resumed), so the person is sent to settle it instead. One whose
- * first payment never went through (incomplete) has charged nothing: it's dropped, so it can't be
- * paid later on top of the new one.
- */
-async function refuseIfSubscribed(ctx: Pick<ActionCtx, "runMutation">, s: Stripe, customer: string) {
-  const going = await subscriptionsOf(s, customer);
-  const live = going.filter((x) => isLive(x.status));
-  for (const x of live) await syncFromStripe(ctx, x.id);
-  if (live.length) throw new ConvexError(ALREADY);
-  for (const x of going) {
-    if (x.status === "unpaid") throw new ConvexError("Your plan's last payment didn't go through. Pay it, or cancel the plan, with Manage subscription.");
-    if (x.status !== "incomplete") throw new ConvexError("Your plan is on hold. Start it again, or cancel it, with Manage subscription.");
-  }
-  for (const x of going) await undoSubscription(s, x.id, "its first payment never went through and a new checkout was started");
-}
-
-/** The customer's subscriptions that haven't ended, from every page. */
-async function subscriptionsOf(s: Stripe, customer: string): Promise<Stripe.Subscription[]> {
-  const found: Stripe.Subscription[] = [];
-  let after: string | undefined;
-  for (;;) {
-    // Without a status, Stripe leaves out the canceled ones.
-    const page = await s.subscriptions.list({ customer, limit: 100, ...(after && { starting_after: after }) });
-    found.push(...page.data.filter((x) => !isEnded(x.status)));
-    after = page.data.at(-1)?.id;
-    if (!page.has_more || !after) return found;
-  }
-}
-
-/**
- * Make sure a checkout can't be paid any more. "paid" when it was paid first and the subscription
- * it started hasn't ended: the person has a plan now.
- */
-async function stopCheckout(s: Stripe, id: string): Promise<"stopped" | "paid"> {
-  let session: Stripe.Checkout.Session;
-  try {
-    session = await s.checkout.sessions.retrieve(id);
-  } catch (e) {
-    // Not in this Stripe account (made with other keys): it can't be paid here.
-    if (e instanceof Stripe.errors.StripeInvalidRequestError && e.code === "resource_missing") return "stopped";
-    throw e;
-  }
-  if (session.status === "open") {
-    try {
-      session = await s.checkout.sessions.expire(id);
-    } catch (e) {
-      // Stripe only expires an open checkout: it was paid, or expired, in the meantime.
-      session = await s.checkout.sessions.retrieve(id);
-      if (session.status === "open") throw e;
-    }
-  }
-  const subscription = idOf(session.subscription);
-  if (session.status !== "complete" || !subscription) return "stopped";
-  return isEnded((await s.subscriptions.retrieve(subscription)).status) ? "stopped" : "paid";
-}
-
-/**
- * Back from Stripe's checkout: start the plan from the checkout itself, in case Stripe's webhook
- * is late or doesn't arrive. The webhook does the same; doing both is harmless, since each reads
- * the subscription fresh from Stripe and an older read never replaces a newer one. Only a checkout
- * of the person's own Stripe customer counts.
+ * Back from Stripe's checkout: add the purchase from the checkout itself, in case Stripe's webhook
+ * is late or doesn't arrive. Only a checkout of the person's own Stripe customer counts. Returns the
+ * AI applications that checkout added (now, or already by the webhook), or null while it isn't paid.
  */
 export const confirmCheckout = action({
   args: { session: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { session: sessionId }) => {
-    const userId = await ctx.runQuery(internal.billing.me, {});
-    if (userId === null || !env.STRIPE_SECRET_KEY || !sessionId.startsWith("cs_")) return null;
-    const customer = await ctx.runQuery(internal.billing.customerOf, { userId });
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx, { session }): Promise<number | null> => {
+    const userId: Id<"users"> | null = await ctx.runQuery(internal.billing.me, {});
+    if (userId === null || !env.STRIPE_SECRET_KEY || !session.startsWith("cs_")) return null;
+    const customer: string | null = await ctx.runQuery(internal.billing.customerOf, { userId });
     if (!customer) return null;
-    const session = await stripe().checkout.sessions.retrieve(sessionId);
-    if (idOf(session.customer) !== customer || session.mode !== "subscription" || session.status !== "complete") return null;
-    const subscription = idOf(session.subscription);
-    if (subscription) await syncFromStripe(ctx, subscription);
-    return null;
+    return await addFromCheckout(ctx, session, customer);
   },
 });
 
@@ -366,177 +271,81 @@ export const customerOf = internalQuery({
   handler: async (ctx, { userId }) => (await billingOf(ctx, userId))?.stripeCustomerId ?? null,
 });
 
-/** Stripe's customer portal, to change plan, update the card, see invoices or cancel. */
-export const portal = action({
-  args: {},
-  returns: v.string(),
-  handler: async (ctx) => {
-    const userId = await ctx.runQuery(internal.billing.me, {});
-    if (userId === null) throw new ConvexError("Sign in to continue.");
-    const customer = await ctx.runQuery(internal.billing.customerOf, { userId });
-    if (!customer) throw new ConvexError("You don't have a subscription to manage yet.");
-    const s = stripe();
-    const configuration = await portalConfiguration(s);
-    const session = await s.billingPortal.sessions.create({
-      customer,
-      return_url: `${site()}/account#plan`,
-      ...(configuration && { configuration }),
-    });
-    return session.url;
-  },
-});
-
-/** The portal settings setupStripe made, if it has run. */
-async function portalConfiguration(s: Stripe): Promise<string | undefined> {
-  const list = await s.billingPortal.configurations.list({ active: true, limit: 100 });
-  return list.data.find((c) => c.metadata?.app === APP)?.id;
-}
-
-/* ---------------------------------------------------------------- webhooks */
-
 /**
- * Read a subscription from Stripe and update its person's billing row. Safe to repeat, and to run
- * alongside another sync of it: `syncSubscription` keeps the newer read. A second live
- * subscription, next to the one in use, is refunded and canceled (see undoSubscription). If this
- * ends the plan they had and another live one is left (one whose cancellation hasn't gone through),
- * that one takes over.
- *
- * It throws when Stripe can't be reached or refuses a step, so the webhook fails and Stripe sends
- * it again later.
+ * Read a checkout from Stripe and, once it's paid, add its AI applications. Safe to repeat, and to
+ * run alongside another for the same checkout: `addPurchase` adds each checkout once. With
+ * `customer`, only a checkout of that customer counts. Returns what the checkout added, or null.
+ * Throws when Stripe can't be reached or the price isn't one of the packs, so the webhook fails
+ * and Stripe sends it again later.
  */
-export async function syncFromStripe(ctx: Pick<ActionCtx, "runMutation">, subscriptionId: string, others = true): Promise<void> {
+export async function addFromCheckout(ctx: Pick<ActionCtx, "runMutation">, sessionId: string, customer?: string): Promise<number | null> {
   const s = stripe();
-  // Taken before asking, so what Stripe answers is at least this new.
-  const fetchedAt = Date.now();
-  const sub = await s.subscriptions.retrieve(subscriptionId);
-  const item = sub.items.data[0];
-  const legacy = sub as Stripe.Subscription & { current_period_start?: number; current_period_end?: number };
-  const start = item?.current_period_start ?? legacy.current_period_start ?? sub.start_date;
-  const end = item?.current_period_end ?? legacy.current_period_end ?? start;
-  const status = STATUSES.includes(sub.status as SubscriptionStatus) ? (sub.status as SubscriptionStatus) : "incomplete";
-  const customer = typeof sub.customer === "string" ? sub.customer : sub.customer.id;
-  const price = item?.price;
-  const result: "applied" | "ended" | "ignored" | "duplicate" = await ctx.runMutation(internal.billing.syncSubscription, {
-    userId: sub.metadata?.userId,
-    stripeCustomerId: customer,
-    stripeSubscriptionId: sub.id,
-    status,
+  const session = await s.checkout.sessions.retrieve(sessionId, { expand: ["line_items", "payment_intent.latest_charge"] });
+  const customerId = idOf(session.customer);
+  if (session.mode !== "payment" || session.status !== "complete" || session.payment_status !== "paid" || !customerId) return null;
+  if (customer && customerId !== customer) return null;
+  const line = session.line_items?.data[0];
+  const price = line?.price;
+  const intent = session.payment_intent && typeof session.payment_intent === "object" ? session.payment_intent : null;
+  const charge = intent?.latest_charge && typeof intent.latest_charge === "object" ? intent.latest_charge : null;
+  const ours = price?.metadata?.app === APP;
+  const perPack = ours ? Number(price.metadata.credits) : NaN;
+  const added: number | null = await ctx.runMutation(internal.billing.addPurchase, {
+    userId: session.metadata?.userId,
+    stripeCustomerId: customerId,
+    stripeCheckoutSessionId: session.id,
+    stripePaymentIntentId: idOf(session.payment_intent) ?? undefined,
     priceId: price?.id,
-    // setupStripe marks each price with its tier, so a retired price still finds it.
-    planKey: price?.metadata?.app === APP ? price.metadata.plan : undefined,
-    periodStart: start * 1000,
-    periodEnd: end * 1000,
-    cancelAtPeriodEnd: sub.cancel_at_period_end || !!sub.cancel_at,
-    canceledAt: sub.canceled_at ? sub.canceled_at * 1000 : undefined,
-    fetchedAt,
+    // setupStripe marks each price with its pack and size, so a retired price still counts.
+    packKey: ours ? price.metadata.pack : undefined,
+    creditsPerPack: Number.isFinite(perPack) && perPack > 0 ? perPack : undefined,
+    quantity: line?.quantity ?? 1,
+    amountCents: session.amount_total ?? 0,
+    currency: session.currency ?? CURRENCY,
+    receiptUrl: charge?.receipt_url ?? undefined,
+    refundedCents: charge?.amount_refunded ?? 0,
   });
-  if (result === "duplicate") return await undoSubscription(s, sub.id, "the person already had a plan");
-  if (result !== "ended" || !others) return;
-  for (const other of await subscriptionsOf(s, customer)) {
-    if (other.id !== sub.id && isLive(other.status)) await syncFromStripe(ctx, other.id, false);
-  }
+  return added;
 }
+
+/** The AI applications a refund of `refunded` out of `amount` takes back: all of them for a full refund. */
+const owedBack = (credits: number, amount: number, refunded: number) =>
+  refunded <= 0 ? 0 : refunded >= amount ? credits : Math.floor((credits * refunded) / Math.max(1, amount));
 
 /**
- * Cancel a subscription the person shouldn't have, and give back what it took: its latest invoice
- * is refunded if paid, or voided if still open, so it can't be paid later. That invoice is the one
- * that made it live (a duplicate is undone as soon as it's seen live), never an earlier month of
- * a plan the person used.
- *
- * Safe to repeat, and to run twice at once (one checkout sends several webhooks): each step looks
- * at Stripe first, and when a step fails, looks again before giving up. The refund comes before
- * the cancellation, because once it's canceled no sync comes back to it.
+ * A paid checkout: add its AI applications to the person's balance, once. Returns what it added,
+ * after any refund (also when it was added before), or null when it belongs to nobody here.
+ * Throws for a price that isn't one of the packs, recording nothing, so Stripe sends the webhook
+ * again and it can be added once the pack is set up.
  */
-async function undoSubscription(s: Stripe, subscriptionId: string, why: string) {
-  const sub = await s.subscriptions.retrieve(subscriptionId);
-  const invoiceId = idOf(sub.latest_invoice);
-  let refunded = 0;
-  if (invoiceId) {
-    let invoice = await s.invoices.retrieve(invoiceId);
-    if (invoice.status === "open") {
-      try {
-        invoice = await s.invoices.voidInvoice(invoiceId);
-      } catch (e) {
-        invoice = await s.invoices.retrieve(invoiceId);
-        if (invoice.status === "open") throw e;
-      }
-    }
-    if (invoice.status === "paid") refunded = await refundInvoice(s, invoiceId);
-  }
-  if (!isEnded(sub.status)) {
-    try {
-      await s.subscriptions.cancel(subscriptionId);
-    } catch (e) {
-      if (!isEnded((await s.subscriptions.retrieve(subscriptionId)).status)) throw e;
-    }
-  }
-  console.warn(`Canceled Stripe subscription ${subscriptionId}, ${why}${refunded ? `; refunded ${refunded} (smallest unit) of its last payment` : ""}.`);
-}
-
-/** Refund what was paid on an invoice, unless it already was. Returns the amount refunded now. */
-async function refundInvoice(s: Stripe, invoiceId: string): Promise<number> {
-  let total = 0;
-  for (const p of (await s.invoicePayments.list({ invoice: invoiceId, status: "paid", limit: 100 })).data) {
-    const paymentIntent = idOf(p.payment.payment_intent);
-    const charge = idOf(p.payment.charge);
-    // A payment recorded outside Stripe has nothing to refund here.
-    const target = paymentIntent ? { payment_intent: paymentIntent } : charge ? { charge } : null;
-    const paid = p.amount_paid ?? 0;
-    if (!target || paid <= 0) continue;
-    const refundedSoFar = async () => {
-      const refunds = await s.refunds.list({ ...target, limit: 100 });
-      return refunds.data.filter((r) => r.status !== "failed" && r.status !== "canceled").reduce((n, r) => n + r.amount, 0);
-    };
-    const before = await refundedSoFar();
-    if (before >= paid) continue;
-    try {
-      // The key makes a second refund of this payment, sent at the same time, the same refund.
-      await s.refunds.create({ ...target, reason: "duplicate" }, { idempotencyKey: `${APP}-refund-${p.id}` });
-    } catch (e) {
-      if ((await refundedSoFar()) < paid) throw e;
-    }
-    total += paid - before;
-  }
-  return total;
-}
-
-/**
- * Whether a read of the subscription a row follows is older than what the row has. Syncs run side
- * by side (one checkout sends two webhooks, and the page confirms it too), and they can finish in
- * any order.
- */
-function older(row: Doc<"billing">, a: { fetchedAt: number; periodStart: number; status: SubscriptionStatus }) {
-  if (row.syncedAt !== undefined && a.fetchedAt < row.syncedAt) return true;
-  // Reads that overlap can't be ordered by time, but some things Stripe never undoes: periods only
-  // move forward, an ended subscription stays ended, and incomplete only ever comes first.
-  const was = row.subscriptionStatus;
-  return a.periodStart < row.periodStart || (!!was && ENDED.has(was) && a.status !== was) || (a.status === "incomplete" && !!was && was !== "incomplete");
-}
-
-/**
- * A subscription as Stripe now has it. Paying follows its status; the runs a month follow its
- * price's tier; a new period (or a new subscription) starts the count again. Returns "ignored"
- * when it changed nothing, "ended" when it took away the plan the person had, and "duplicate" when
- * it's a second live subscription next to the one in use, for syncFromStripe to undo.
- */
-export const syncSubscription = internalMutation({
+export const addPurchase = internalMutation({
   args: {
     userId: v.optional(v.string()),
     stripeCustomerId: v.string(),
-    stripeSubscriptionId: v.string(),
-    status: subscriptionStatus,
+    stripeCheckoutSessionId: v.string(),
+    stripePaymentIntentId: v.optional(v.string()),
     priceId: v.optional(v.string()),
-    /** The tier the price was made for, from its metadata. */
-    planKey: v.optional(v.string()),
-    periodStart: v.number(),
-    periodEnd: v.number(),
-    cancelAtPeriodEnd: v.boolean(),
-    canceledAt: v.optional(v.number()),
-    /** When this was read from Stripe. */
-    fetchedAt: v.number(),
+    /** The pack the price was made for, and how many AI applications it holds, from its metadata. */
+    packKey: v.optional(v.string()),
+    creditsPerPack: v.optional(v.number()),
+    quantity: v.number(),
+    amountCents: v.number(),
+    currency: v.string(),
+    receiptUrl: v.optional(v.string()),
+    /**
+     * Already refunded when it was read: a refund can come before the purchase is added. One
+     * reported since then is in `earlyRefunds`.
+     */
+    refundedCents: v.number(),
   },
-  returns: v.union(v.literal("applied"), v.literal("ended"), v.literal("ignored"), v.literal("duplicate")),
+  returns: v.union(v.number(), v.null()),
   handler: async (ctx, a) => {
+    const already = await ctx.db
+      .query("purchases")
+      .withIndex("by_stripeCheckoutSessionId", (q) => q.eq("stripeCheckoutSessionId", a.stripeCheckoutSessionId))
+      .unique();
+    if (already) return already.credits - (already.creditsTakenBack ?? 0);
+
     const fromMetadata = a.userId ? ctx.db.normalizeId("users", a.userId) : null;
     const byCustomer = await ctx.db
       .query("billing")
@@ -544,62 +353,136 @@ export const syncSubscription = internalMutation({
       .first();
     const userId = fromMetadata ?? byCustomer?.userId;
     if (!userId) {
-      console.warn(`Stripe subscription ${a.stripeSubscriptionId} isn't linked to anyone here; ignored.`);
-      return "ignored" as const;
+      console.warn(`Stripe checkout ${a.stripeCheckoutSessionId} isn't linked to anyone here; ignored.`);
+      return null;
     }
-    const row = await billingOf(ctx, userId);
-    const live = LIVE.has(a.status);
-    const same = row?.stripeSubscriptionId === a.stripeSubscriptionId;
-    if (row?.paying && row.stripeSubscriptionId && !same) {
-      // Another subscription's news doesn't override the one in use. A second live one bills them
-      // twice for one plan: the one in use stays, and this one is undone. Syncs run one at a time
-      // here, so of two that arrive together, whichever lands first is kept.
-      return live ? ("duplicate" as const) : ("ignored" as const);
-    }
-    if (row && same && older(row, a)) return "ignored" as const;
 
     const byPrice = a.priceId
       ? await ctx.db
-          .query("plans")
+          .query("packs")
           .withIndex("by_stripePriceId", (q) => q.eq("stripePriceId", a.priceId))
           .unique()
       : null;
-    // A price setupStripe has since replaced (the tier's price changed) still counts as its tier.
-    const plan =
+    const pack =
       byPrice ??
-      (a.planKey
+      (a.packKey
         ? await ctx.db
-            .query("plans")
-            .withIndex("by_key", (q) => q.eq("key", a.planKey!))
+            .query("packs")
+            .withIndex("by_key", (q) => q.eq("key", a.packKey!))
             .unique()
         : null);
-    if (a.priceId && !plan) console.warn(`Stripe price ${a.priceId} isn't one of the plans; no AI runs given.`);
-    const fresh = !row || !same || a.periodStart > row.periodStart;
-    const fields = {
-      paying: live,
-      planId: plan?._id,
-      runsPerMonth: plan?.runsPerMonth ?? 0,
-      runsUsed: fresh ? 0 : row.runsUsed,
-      periodStart: a.periodStart,
-      billingDate: a.periodEnd,
-      stripeCustomerId: a.stripeCustomerId,
-      stripeSubscriptionId: a.stripeSubscriptionId,
-      subscriptionStatus: a.status,
-      cancelAtPeriodEnd: a.cancelAtPeriodEnd,
-      canceledAt: a.canceledAt,
-      syncedAt: a.fetchedAt,
-      updatedAt: Date.now(),
-    };
-    if (row) await ctx.db.patch("billing", row._id, fields);
-    else await ctx.db.insert("billing", { ...emptyBilling(userId), ...fields });
-    return row?.paying && !live ? ("ended" as const) : ("applied" as const);
+    const perPack = a.creditsPerPack ?? pack?.credits ?? 0;
+    if (!perPack)
+      throw new Error(
+        `Stripe price ${a.priceId} isn't one of the packs, so checkout ${a.stripeCheckoutSessionId} wasn't added. Run billing:setupStripe on this deployment, or add the price to the packs table.`,
+      );
+    const credits = perPack * Math.max(1, a.quantity);
+    // A refund Stripe reported after the checkout was read, but before now (see takeBackRefund).
+    const early = a.stripePaymentIntentId
+      ? await ctx.db
+          .query("earlyRefunds")
+          .withIndex("by_stripePaymentIntentId", (q) => q.eq("stripePaymentIntentId", a.stripePaymentIntentId!))
+          .unique()
+      : null;
+    if (early) await ctx.db.delete("earlyRefunds", early._id);
+    const refundedCents = Math.max(a.refundedCents, early?.refundedCents ?? 0);
+    const takenBack = owedBack(credits, a.amountCents, refundedCents);
+
+    await ctx.db.insert("purchases", {
+      userId,
+      stripeCheckoutSessionId: a.stripeCheckoutSessionId,
+      stripePaymentIntentId: a.stripePaymentIntentId,
+      pack: pack?.key ?? a.packKey,
+      packName: pack?.name,
+      credits,
+      amountCents: a.amountCents,
+      currency: a.currency,
+      receiptUrl: a.receiptUrl,
+      ...(refundedCents > 0 && { refundedCents, creditsTakenBack: takenBack }),
+      paidAt: Date.now(),
+    });
+    const added = credits - takenBack;
+    const b = await billingOf(ctx, userId);
+    if (b) {
+      await ctx.db.patch("billing", b._id, {
+        credits: b.credits + added,
+        creditsBought: b.creditsBought + added,
+        stripeCustomerId: b.stripeCustomerId ?? a.stripeCustomerId,
+        updatedAt: Date.now(),
+      });
+    } else {
+      await ctx.db.insert("billing", { ...emptyBilling(userId), credits: added, creditsBought: added, stripeCustomerId: a.stripeCustomerId });
+    }
+    return added;
+  },
+});
+
+/**
+ * A refund made in Stripe (from its dashboard): take back the AI applications it paid for, in
+ * proportion for a partial refund. Those already used can't be taken back; the balance stops at 0.
+ * `refundedCents` is the charge's total refunded so far, so a repeated or older event changes nothing.
+ */
+export const takeBackRefund = internalMutation({
+  args: { stripePaymentIntentId: v.string(), amountCents: v.number(), refundedCents: v.number() },
+  returns: v.null(),
+  handler: async (ctx, a) => {
+    const purchase = await ctx.db
+      .query("purchases")
+      .withIndex("by_stripePaymentIntentId", (q) => q.eq("stripePaymentIntentId", a.stripePaymentIntentId))
+      .unique();
+    if (!purchase) {
+      // Not added yet (or not bought here): keep it, so addPurchase takes it into account if it is.
+      const early = await ctx.db
+        .query("earlyRefunds")
+        .withIndex("by_stripePaymentIntentId", (q) => q.eq("stripePaymentIntentId", a.stripePaymentIntentId))
+        .unique();
+      if (!early) {
+        const id = await ctx.db.insert("earlyRefunds", { ...a, updatedAt: Date.now() });
+        await ctx.scheduler.runAfter(EARLY_REFUND_KEPT, internal.billing.dropEarlyRefund, { id });
+      } else if (a.refundedCents > early.refundedCents) await ctx.db.patch("earlyRefunds", early._id, { ...a, updatedAt: Date.now() });
+      return null;
+    }
+    if (a.refundedCents <= (purchase.refundedCents ?? 0)) return null;
+    const owed = owedBack(purchase.credits, a.amountCents, a.refundedCents);
+    const more = Math.max(0, owed - (purchase.creditsTakenBack ?? 0));
+    await ctx.db.patch("purchases", purchase._id, { refundedCents: a.refundedCents, creditsTakenBack: owed });
+    const b = await billingOf(ctx, purchase.userId);
+    if (b && more > 0) {
+      // Short of what it should take back: the rest was used, or is in a run still going. If such
+      // a run fails, giveBack keeps what it would give back, up to this shortfall.
+      const short = Math.max(0, more - b.credits);
+      await ctx.db.patch("billing", b._id, {
+        credits: Math.max(0, b.credits - more),
+        creditsBought: Math.max(0, b.creditsBought - more),
+        ...(short > 0 && { refundShortfall: (b.refundShortfall ?? 0) + short, refundShortfallAt: Date.now() }),
+        updatedAt: Date.now(),
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * How long a refund that came before its purchase is kept. The purchase reads the refund from
+ * Stripe again when it's added, so this only covers the seconds in between; most of these are
+ * refunds of something not bought here, which no purchase will ever take.
+ */
+const EARLY_REFUND_KEPT = 24 * 60 * 60 * 1000;
+
+export const dropEarlyRefund = internalMutation({
+  args: { id: v.id("earlyRefunds") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    if (await ctx.db.get("earlyRefunds", id)) await ctx.db.delete("earlyRefunds", id);
+    return null;
   },
 });
 
 /* ---------------------------------------------------------------- admin */
 
 /**
- * The admin override: unlimited AI without a plan, or take it away.
+ * The admin override: unlimited AI without buying, or take it away. It's kept on the user, so it
+ * needs no purchase or billing row, and whatever they've bought stays for if it's taken away.
  *
  *   npx convex run billing:setUnlimited '{"userId": "...", "unlimited": true, "note": "Owner"}'
  *
@@ -610,134 +493,131 @@ export const setUnlimited = internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, unlimited, note }) => {
     if (!(await ctx.db.get("users", userId))) throw new ConvexError("No such user.");
-    const b = await billingOf(ctx, userId);
-    const fields = { unlimited, unlimitedNote: unlimited ? note : undefined, updatedAt: Date.now() };
-    if (b) await ctx.db.patch("billing", b._id, fields);
-    else await ctx.db.insert("billing", { ...emptyBilling(userId), ...fields });
+    await ctx.db.patch("users", userId, { unlimited: unlimited || undefined, unlimitedNote: unlimited ? note : undefined });
     return null;
   },
 });
 
-export const savePlan = internalMutation({
+/**
+ * Give someone AI applications without a payment (a goodwill credit), or take some away with a
+ * negative number. The balance stops at 0. Returns the new balance. Given ones count as bought,
+ * so the free AI steps open to them as they do to buyers.
+ *
+ *   npx convex run billing:giveCredits '{"userId": "...", "credits": 10}'
+ */
+export const giveCredits = internalMutation({
+  args: { userId: v.id("users"), credits: v.number() },
+  returns: v.number(),
+  handler: async (ctx, { userId, credits }) => {
+    if (!(await ctx.db.get("users", userId))) throw new ConvexError("No such user.");
+    const b = await billingOf(ctx, userId);
+    const now = Math.max(0, (b?.credits ?? 0) + credits);
+    const bought = Math.max(0, (b?.creditsBought ?? 0) + now - (b?.credits ?? 0));
+    if (b) await ctx.db.patch("billing", b._id, { credits: now, creditsBought: bought, updatedAt: Date.now() });
+    else await ctx.db.insert("billing", { ...emptyBilling(userId), credits: now, creditsBought: bought });
+    return now;
+  },
+});
+
+export const savePack = internalMutation({
   args: {
     key: v.string(),
     name: v.string(),
-    runsPerMonth: v.number(),
+    credits: v.number(),
     priceCents: v.number(),
     currency: v.string(),
     stripePriceId: v.string(),
     order: v.number(),
   },
   returns: v.null(),
-  handler: async (ctx, plan) => {
+  handler: async (ctx, pack) => {
     const row = await ctx.db
-      .query("plans")
-      .withIndex("by_key", (q) => q.eq("key", plan.key))
+      .query("packs")
+      .withIndex("by_key", (q) => q.eq("key", pack.key))
       .unique();
-    if (row) await ctx.db.patch("plans", row._id, { ...plan, active: true });
-    else await ctx.db.insert("plans", { ...plan, active: true });
+    if (row) await ctx.db.patch("packs", row._id, { ...pack, active: true });
+    else await ctx.db.insert("packs", { ...pack, active: true });
+    // A pack taken out of PACKS stops being sold.
+    const keys = new Set<string>(PACKS.map((p) => p.key));
+    for (const other of await ctx.db.query("packs").take(50)) {
+      if (!keys.has(other.key) && other.active) await ctx.db.patch("packs", other._id, { active: false });
+    }
     return null;
   },
 });
 
 /**
- * Make the plans in Stripe: a product per tier with its monthly price, and the customer portal's
- * settings (switch between the tiers, update the card, cancel at the end of the period). Each tier
- * is its own product because the portal only lets people switch between prices of one product
- * when their billing periods differ, and these are all monthly. Finds what an earlier run made
- * rather than making it again, moves prices off the single product an earlier version made, and
- * fills in the `plans` table.
- *
- *   npx convex run billing:setupStripe
- */
-/**
- * Stripe's tax code for the plans: software as a service, personal use (people buying for their
+ * Stripe's tax code for the packs: software as a service, personal use (people buying for their
  * own job search). Stripe needs one on every product when Managed Payments is on, as it is by
  * default, and uses it to work out sales tax.
  */
 const TAX_CODE = "txcd_10103000";
 
+/**
+ * Make the packs in Stripe: a product per pack with its one-time price, and fill in the `packs`
+ * table. Finds what an earlier run made rather than making it again. Any other price on a pack's
+ * product (an old price of the pack) is archived, so it can't be bought.
+ *
+ *   npx convex run billing:setupStripe
+ */
 export const setupStripe = internalAction({
   args: {},
-  returns: v.object({ products: v.array(v.string()), prices: v.array(v.string()), portal: v.string() }),
+  returns: v.object({
+    products: v.array(v.string()),
+    prices: v.array(v.string()),
+    archivedPrices: v.array(v.string()),
+  }),
   handler: async (ctx) => {
     const s = stripe();
-    const products: Stripe.Product[] = [];
-    const prices: Stripe.Price[] = [];
-    for (const [order, tier] of PLANS.entries()) {
+    const products: string[] = [];
+    const prices: string[] = [];
+    const archivedPrices: string[] = [];
+    for (const [order, pack] of PACKS.entries()) {
       // A fixed id, so a later run finds it straight away (Stripe's product search lags).
-      const id = `${APP}-${tier.key}`;
-      const fields = { name: `Resume Room ${tier.name}`, description: `${tier.runsPerMonth} AI applications a month`, tax_code: TAX_CODE };
+      const id = `${APP}-${pack.key}`;
+      const metadata = { app: APP, pack: pack.key };
+      const fields = { name: `Resume Room ${pack.name}`, description: `${pack.credits} AI applications, bought once. They don't expire.`, tax_code: TAX_CODE };
       const existing = await s.products.retrieve(id).catch((e: unknown) => {
         if (e instanceof Stripe.errors.StripeInvalidRequestError && e.code === "resource_missing") return null;
         throw e;
       });
       const product = !existing
-        ? await s.products.create({ id, ...fields, metadata: { app: APP, plan: tier.key } })
+        ? await s.products.create({ id, ...fields, metadata })
         : existing.active &&
             existing.name === fields.name &&
             existing.description === fields.description &&
-            (typeof existing.tax_code === "string" ? existing.tax_code : existing.tax_code?.id) === TAX_CODE
+            idOf(existing.tax_code) === TAX_CODE &&
+            existing.metadata?.pack === pack.key
           ? existing
-          : await s.products.update(id, { ...fields, active: true });
+          : await s.products.update(id, { ...fields, active: true, metadata });
 
-      // The lookup key names the tier, its price and currency: changing the price makes a new one.
-      const lookup = `${APP}_${tier.key}_${tier.priceCents}_${CURRENCY}_monthly`;
+      // The lookup key names the pack, its size, price and currency: changing any makes a new price.
+      const lookup = `${APP}_${pack.key}_${pack.credits}_${pack.priceCents}_${CURRENCY}_once`;
       const found = (await s.prices.list({ lookup_keys: [lookup], active: true })).data[0];
-      const productOf = (p: Stripe.Price) => (typeof p.product === "string" ? p.product : p.product.id);
-      let price = found && productOf(found) === product.id ? found : undefined;
-      if (!price) {
-        price = await s.prices.create({
-          product: product.id,
-          currency: CURRENCY,
-          unit_amount: tier.priceCents,
-          recurring: { interval: "month" },
-          lookup_key: lookup,
-          transfer_lookup_key: !!found, // take the key from a price on another product
-          nickname: `${tier.name}: ${tier.runsPerMonth} AI applications a month`,
-          metadata: { app: APP, plan: tier.key },
-        });
-        if (found) await s.prices.update(found.id, { active: false });
+      const price =
+        found && idOf(found.product) === product.id
+          ? found
+          : await s.prices.create({
+              product: product.id,
+              currency: CURRENCY,
+              unit_amount: pack.priceCents,
+              lookup_key: lookup,
+              transfer_lookup_key: !!found,
+              nickname: `${pack.name}: ${pack.credits} AI applications`,
+              metadata: { ...metadata, credits: String(pack.credits) },
+            });
+      if (idOf(product.default_price) !== price.id) await s.products.update(id, { default_price: price.id });
+      for (const old of (await s.prices.list({ product: product.id, active: true, limit: 100 })).data) {
+        if (old.id === price.id) continue;
+        await s.prices.update(old.id, { active: false });
+        archivedPrices.push(old.id);
       }
-      products.push(product);
-      prices.push(price);
-      await ctx.runMutation(internal.billing.savePlan, { ...tier, currency: CURRENCY, stripePriceId: price.id, order });
+      products.push(product.id);
+      prices.push(price.id);
+      await ctx.runMutation(internal.billing.savePack, { ...pack, currency: CURRENCY, stripePriceId: price.id, order });
     }
 
-    // Retire the single product an earlier version made for all the tiers.
-    const ours = new Set(products.map((p) => p.id));
-    for (const old of (await s.products.search({ query: `metadata['app']:'${APP}' AND active:'true'` })).data) {
-      if (!ours.has(old.id) && !old.metadata.plan) await s.products.update(old.id, { active: false });
-    }
-
-    // Moving up charges the difference straight away and gives the bigger allowance now. Moving
-    // down waits for the billing date: applied at once, it would credit the unused part of the
-    // bigger plan after its runs were used.
-    const switching: Stripe.BillingPortal.ConfigurationCreateParams.Features.SubscriptionUpdate = {
-      enabled: true,
-      default_allowed_updates: ["price"],
-      proration_behavior: "always_invoice",
-      schedule_at_period_end: { conditions: [{ type: "decreasing_item_amount" }] },
-      products: products.map((p, i) => ({ product: p.id, prices: [prices[i].id] })),
-    };
-    const existingPortal = await portalConfiguration(s);
-    const portal = existingPortal
-      ? (await s.billingPortal.configurations.update(existingPortal, { features: { subscription_update: switching } })).id
-      : (
-          await s.billingPortal.configurations.create({
-            business_profile: { headline: "Resume Room: your plan" },
-            default_return_url: `${site()}/account#plan`,
-            features: {
-              customer_update: { enabled: true, allowed_updates: ["email", "address"] },
-              invoice_history: { enabled: true },
-              payment_method_update: { enabled: true },
-              subscription_cancel: { enabled: true, mode: "at_period_end" },
-              subscription_update: switching,
-            },
-            metadata: { app: APP },
-          })
-        ).id;
-    return { products: products.map((p) => p.id), prices: prices.map((p) => p.id), portal };
+    return { products, prices, archivedPrices };
   },
 });
 

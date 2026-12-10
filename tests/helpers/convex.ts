@@ -71,13 +71,13 @@ export type Client = Awaited<ReturnType<typeof signUp>>;
 
 /**
  * Two people with their own libraries, to check that neither can touch the other's data.
- * Both are on a plan with plenty of AI runs, unless `plan` is false.
+ * Both have plenty of AI applications, unless `credits` is false.
  */
-export async function twoPeople({ plan = true }: { plan?: boolean } = {}) {
+export async function twoPeople({ credits = true }: { credits?: boolean } = {}) {
   const t = backend();
   const alice = await signUp(t, "alice@example.com", "Alice Example");
   const bob = await signUp(t, "bob@example.com", "Bob Example");
-  if (plan) for (const as of [alice, bob]) await subscribe(t, as);
+  if (credits) for (const as of [alice, bob]) await addCredits(t, as);
   return { t, alice, bob };
 }
 
@@ -88,16 +88,11 @@ export async function userIdOf(as: Client): Promise<Id<"users">> {
   return id;
 }
 
-/** Put someone on a paying plan, as Stripe's webhook would, with `runsPerMonth` AI runs. */
-export async function subscribe(t: Backend, as: Client, runsPerMonth = 1000, used = 0) {
+/** Give someone AI applications, as a paid pack would: `credits` left, after buying `bought` in all. */
+export async function addCredits(t: Backend, as: Client, credits = 1000, bought = Math.max(credits, 1)) {
   const userId = await userIdOf(as);
   await t.run(async (ctx) => {
-    const key = `test-${runsPerMonth}`;
-    const plan =
-      (await ctx.db.query("plans").withIndex("by_key", (q) => q.eq("key", key)).unique())?._id ??
-      (await ctx.db.insert("plans", { key, name: "Test", runsPerMonth, priceCents: 500, currency: "cad", stripePriceId: `price_${key}`, active: true, order: 0 }));
-    const now = Date.now();
-    const fields = { userId, paying: true, planId: plan, runsPerMonth, runsUsed: used, periodStart: now - 1000, billingDate: now + 30 * 86_400_000, unlimited: false, subscriptionStatus: "active" as const, updatedAt: now };
+    const fields = { userId, credits, creditsBought: bought, updatedAt: Date.now() };
     const row = await ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
     if (row) await ctx.db.patch("billing", row._id, fields);
     else await ctx.db.insert("billing", fields);

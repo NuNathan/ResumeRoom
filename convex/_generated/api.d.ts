@@ -23,7 +23,7 @@ import type * as http from "../http.js";
 import type * as items from "../items.js";
 import type * as library from "../library.js";
 import type * as model from "../model.js";
-import type * as plans from "../plans.js";
+import type * as packs from "../packs.js";
 import type * as repairs from "../repairs.js";
 import type * as resumes from "../resumes.js";
 import type * as users from "../users.js";
@@ -51,7 +51,7 @@ declare const fullApi: ApiFromModules<{
   items: typeof items;
   library: typeof library;
   model: typeof model;
-  plans: typeof plans;
+  packs: typeof packs;
   repairs: typeof repairs;
   resumes: typeof resumes;
   users: typeof users;

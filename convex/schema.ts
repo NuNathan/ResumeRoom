@@ -10,7 +10,6 @@ import {
   maxPages,
   sheetSize,
   paper,
-  subscriptionStatus,
   aiCallLog,
   aiLive,
   aiRun,
@@ -35,7 +34,8 @@ const owned = { userId: v.id("users") };
  * Relational model. Resumes don't copy library data: they point at it.
  *
  *   users ─┬─ profiles (1:1)           name and contact details printed on every resume
- *          ├─ billing (1:1) ──> plans  subscription, monthly AI runs, admin override
+ *          ├─ billing (1:1)            AI applications left (the unlimited override is on users)
+ *          ├─ purchases                packs bought through Stripe
  *          ├─ items ── bullets         the library; bullets are single lines under an item
  *          └─ resumes ── picks ──> items (and bullets)
  *
@@ -54,6 +54,13 @@ export default defineSchema({
      */
     emailKey: v.optional(v.string()),
     emailVerified: v.optional(v.boolean()),
+    /**
+     * Admin override: AI without buying or counting, and without the daily limit. Set only by
+     * `npx convex run billing:setUnlimited`; nothing the person can call writes it.
+     */
+    unlimited: v.optional(v.boolean()),
+    /** Why `unlimited` was given, and by whom. */
+    unlimitedNote: v.optional(v.string()),
   }).index("by_emailKey", ["emailKey"]),
 
   profiles: defineTable({
@@ -155,26 +162,26 @@ export default defineSchema({
   aiCallLogs: defineTable(aiCallLog).index("by_run", ["run"]),
 
   /*
-   * Payment: monthly Stripe plans that pay for AI. Stripe's own records (customers,
-   * subscriptions, invoices, webhook events) live in the @convex-dev/stripe component's tables;
-   * these hold what the app needs to decide who can use AI.
+   * Payment: one-time packs of AI applications, bought through Stripe Checkout. Stripe's own
+   * records (customers, payments, webhook events) live in the @convex-dev/stripe component's
+   * tables; these hold what the app needs to decide who can use AI.
    */
 
-  /** The tiers on offer. Edited in the dashboard; what's charged is the Stripe price. */
-  plans: defineTable({
+  /** The packs on sale. What's charged is the Stripe price; setupStripe fills these in. */
+  packs: defineTable({
     /** A stable name for code to use: "pro". */
     key: v.string(),
     /** What people see: "Pro". */
     name: v.string(),
-    /** AI runs a month on this tier. */
-    runsPerMonth: v.number(),
-    /** The monthly price in the smallest unit of the currency (cents), for showing. */
+    /** AI applications the pack adds. */
+    credits: v.number(),
+    /** The price in the smallest unit of the currency (cents), for showing. */
     priceCents: v.number(),
-    /** Three-letter ISO code, lowercase as Stripe writes it: "usd". */
+    /** Three-letter ISO code, lowercase as Stripe writes it: "cad". */
     currency: v.string(),
-    /** The Stripe Price (price_...) a checkout for this tier uses. */
+    /** The one-time Stripe Price (price_...) a checkout for this pack uses. */
     stripePriceId: v.optional(v.string()),
-    /** Whether new subscriptions can choose it. Old tiers stay for people still on them. */
+    /** Whether it's on sale. */
     active: v.boolean(),
     /** Order on the pricing page. */
     order: v.number(),
@@ -183,48 +190,73 @@ export default defineSchema({
     .index("by_stripePriceId", ["stripePriceId"]),
 
   /**
-   * One per person: what they pay for, how many AI runs they get a month, and how many they've
-   * used since the period began. Kept off `users`, which Convex Auth reads on every request.
+   * One per person: how many AI applications they have left. Kept off `users`, which Convex Auth
+   * reads on every request.
    */
   billing: defineTable({
     ...owned,
-    /** Whether they have a subscription in good standing (Stripe says active or trialing). */
-    paying: v.boolean(),
-    /** Their tier. Missing for someone who hasn't subscribed. */
-    planId: v.optional(v.id("plans")),
-    /** AI runs allowed this period: the tier's, copied when they subscribe or change tier. */
-    runsPerMonth: v.number(),
-    /** AI runs used since `periodStart`. Set back to 0 when a new period starts. */
-    runsUsed: v.number(),
-    /** When the current period began, in ms. */
-    periodStart: v.number(),
-    /** The billing date: when this period ends, the card is charged and `runsUsed` starts again. */
-    billingDate: v.number(),
-    /** Admin override: unlimited AI runs without paying. `npx convex run billing:setUnlimited`. */
-    unlimited: v.boolean(),
-    /** Why `unlimited` was given, and by whom. */
-    unlimitedNote: v.optional(v.string()),
-
-    /* Stripe. Set at checkout and kept up to date by its webhooks (convex/http.ts). */
-    /** The Stripe Customer (cus_...). Made once, at their first checkout, and kept after they cancel. */
+    /** AI applications left. Buying a pack adds to it; each AI application takes one. Never expires. */
+    credits: v.number(),
+    /**
+     * Every AI application they've ever bought or been given (giveCredits), less refunds. Above 0,
+     * the free AI steps (reading a job post) are open to them.
+     */
+    creditsBought: v.number(),
+    /**
+     * What refunds couldn't take back because the balance was short, and when the last one was.
+     * A run started before then that fails gives back nothing, up to this (see giveBack).
+     */
+    refundShortfall: v.optional(v.number()),
+    refundShortfallAt: v.optional(v.number()),
+    /** The Stripe Customer (cus_...). Made at their first checkout and kept. */
     stripeCustomerId: v.optional(v.string()),
-    /** The Stripe Subscription (sub_...). */
-    stripeSubscriptionId: v.optional(v.string()),
-    /** The subscription's status, as Stripe last reported it. */
-    subscriptionStatus: v.optional(subscriptionStatus),
-    /** Whether it ends at `billingDate` instead of renewing. */
-    cancelAtPeriodEnd: v.optional(v.boolean()),
-    /** When it was canceled, in ms. */
-    canceledAt: v.optional(v.number()),
-    /** When the subscription as stored here was read from Stripe, so an older read can't replace it. */
-    syncedAt: v.optional(v.number()),
-    /** Their newest Stripe Checkout (cs_...). A newer one stops it, so only one can be paid. */
-    checkoutSessionId: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index("by_userId", ["userId"])
-    .index("by_stripeCustomerId", ["stripeCustomerId"])
-    .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
+    .index("by_stripeCustomerId", ["stripeCustomerId"]),
+
+  /**
+   * One per paid checkout. Its session id makes adding the credits happen once, however many times
+   * Stripe's webhook and the account page report the same payment.
+   */
+  purchases: defineTable({
+    ...owned,
+    /** The Stripe Checkout Session (cs_...). */
+    stripeCheckoutSessionId: v.string(),
+    /** Its PaymentIntent (pi_...), which refunds point at. */
+    stripePaymentIntentId: v.optional(v.string()),
+    /** The pack's key, and its name then. Missing when the price wasn't one of the packs. */
+    pack: v.optional(v.string()),
+    packName: v.optional(v.string()),
+    /** AI applications it added. */
+    credits: v.number(),
+    /** What was paid, in the smallest unit of `currency`, with any tax. */
+    amountCents: v.number(),
+    currency: v.string(),
+    /** Stripe's receipt page for the payment. */
+    receiptUrl: v.optional(v.string()),
+    /** What has been refunded so far, in the smallest unit, and the AI applications taken back for it. */
+    refundedCents: v.optional(v.number()),
+    creditsTakenBack: v.optional(v.number()),
+    paidAt: v.number(),
+  })
+    .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
+    .index("by_stripePaymentIntentId", ["stripePaymentIntentId"])
+    .index("by_userId", ["userId"]),
+
+  /**
+   * A refund Stripe reported before its purchase was added here, kept for addPurchase to take into
+   * account, then deleted. Without it, a refund landing between the checkout being read from Stripe
+   * and its purchase being added would be missed.
+   * Deleted after a day if no purchase takes it.
+   */
+  earlyRefunds: defineTable({
+    stripePaymentIntentId: v.string(),
+    /** The charge's total refunded so far, and its amount, in the smallest unit. */
+    refundedCents: v.number(),
+    amountCents: v.number(),
+    updatedAt: v.number(),
+  }).index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
 
   /** One row per item on a resume. */
   picks: defineTable({

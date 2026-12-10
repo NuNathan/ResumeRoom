@@ -1,11 +1,13 @@
 import { KINDS, sectionOrder } from "./kinds";
-import { degreeTitle, formatMonth, formatRange, stripProtocol } from "./format";
+import { educationRows, formatMonth, formatRange, stripProtocol } from "./format";
 import type { AppState, Item, Resume } from "./types";
 
 export type Entry = {
   id: string;
   primary: string;
   secondary?: string;
+  /** A line of its own under the title row: an education's school. */
+  under?: string;
   meta?: string;
   date?: string;
   bullets: string[];
@@ -52,10 +54,12 @@ function toEntry(item: Item, bulletIds?: string[]): Entry | null {
       // one plain line, leaving out any that only repeat the school, degree or major.
       const same = (a: string, b: string) => a.trim().toLowerCase().replace(/[.,]$/, "") === b.trim().toLowerCase();
       const lines = pickBullets(item.bullets).filter((t) => t.trim() && !same(t, item.school) && !same(t, item.degree) && !same(t, item.major ?? ""));
+      const rows = educationRows(item);
       return {
         id: item.id,
-        primary: degreeTitle(item),
-        secondary: item.school,
+        // The degree and major lead; the school goes on the line under them.
+        primary: rows.title,
+        under: rows.under,
         meta: item.location,
         date: formatRange(item.start, item.end),
         bullets: [],

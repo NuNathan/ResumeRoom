@@ -37,9 +37,9 @@ const app = defineApp({
      */
     ANTHROPIC_API_KEY: v.optional(v.string()),
     /**
-     * Stripe, for the monthly plans that pay for AI. The secret key (sk_test_... or sk_live_...)
+     * Stripe, for the packs of AI applications people buy. The secret key (sk_test_... or sk_live_...)
      * and the signing secret of the webhook endpoint at <deployment>.convex.site/stripe/webhook.
-     * Without them, nobody can subscribe; AI still works for accounts given unlimited use.
+     * Without them, nobody can buy; AI still works for accounts given unlimited use.
      */
     STRIPE_SECRET_KEY: v.optional(v.string()),
     STRIPE_WEBHOOK_SECRET: v.optional(v.string()),

@@ -128,6 +128,7 @@ function SheetEntry({ e }: { e: Entry }) {
         </span>
         {e.date && <span className="s-date">{e.date}</span>}
       </div>
+      {e.under && <div className="s-under">{e.under}</div>}
       {e.meta && <div className="s-sub">{e.meta}</div>}
       {e.details && <div className="s-detail">{e.details}</div>}
       {e.bullets.length > 0 && (
