@@ -6,6 +6,8 @@ import type {
   SignUpResult,
   StartPasswordRecoveryResult,
 } from "@convex-dev/auth/methods/email-password/react";
+import type { OauthFlowError } from "@convex-dev/auth/methods/google/react";
+import { ConvexError } from "convex/values";
 
 type ErrorOf<T> = T extends { status: "error"; userError: infer U } ? U : T extends { success: false; userError: infer U } ? U : never;
 
@@ -53,4 +55,27 @@ export function authErrorMessage(u: AuthUserError): string {
       u satisfies never;
       return "Something went wrong. Try again.";
   }
+}
+
+/** What to tell someone when Google sign-in fails, after Google sent them back or while starting. */
+export function googleErrorMessage(e: OauthFlowError): string {
+  switch (e.error) {
+    case "ACCESS_DENIED":
+      return "Google sign-in was cancelled. Try again, or use your email.";
+    case "EXPIRED":
+      return "That sign-in took too long or was already used. Try again.";
+    case "INVALID_FLOW":
+      return "Finish signing in with Google in the browser you started from. Or start again here.";
+    case "OTHER_ERROR":
+      // Turned down on purpose by the server (too many tries, say): its message says why.
+      return refusalMessage(e.cause) ?? "Couldn't sign in with Google. Check your connection and try again.";
+    default:
+      e satisfies never;
+      return "Something went wrong. Try again.";
+  }
+}
+
+/** The message a sign-in step was turned down with on purpose (a ConvexError with text), if any. */
+export function refusalMessage(cause: unknown): string | undefined {
+  return cause instanceof ConvexError && typeof cause.data === "string" ? cause.data : undefined;
 }

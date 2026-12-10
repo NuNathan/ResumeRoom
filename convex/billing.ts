@@ -16,6 +16,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { subscriptionStatus } from "./validators";
+import { accountEmail } from "./model";
 
 /*
  * Monthly plans that pay for AI, through Stripe.
@@ -193,7 +194,7 @@ export const forCheckout = internalQuery({
       .query("profiles")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
-    const email = await ctx.runQuery(components.authEmail.verifiedEmails.getPrimaryEmail, { userId });
+    const email = await accountEmail(ctx, userId);
     return {
       priceId: row?.active && row.stripePriceId ? row.stripePriceId : null,
       paying: !!b?.paying,

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
@@ -10,6 +11,7 @@ import type { Billing } from "@/lib/types";
 import { plural } from "@/lib/format";
 import { useApp, useSignOut } from "./app-shell";
 import { PlanChoices, day, useStripeLink } from "./plans";
+import { PRIVACY_PATH, TERMS_PATH, policyLinkClass } from "./policy-links";
 import { Button, ConfirmDialog, Field, toast } from "./ui";
 
 export function Account() {
@@ -59,6 +61,10 @@ export function Account() {
             Delete library and resumes
           </Button>
         </div>
+        <nav aria-label="Policies" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-rule pt-4 text-sm">
+          <Link href={PRIVACY_PATH} className={policyLinkClass}>Privacy Policy</Link>
+          <Link href={TERMS_PATH} className={policyLinkClass}>Terms of Service</Link>
+        </nav>
       </section>
 
       <ConfirmDialog
@@ -274,7 +280,8 @@ function PlanSection({ billing }: { billing: Billing | null | undefined }) {
       )}
       <p className="mt-5 border-t border-rule pt-4 text-xs text-ink-2">
         One AI application is &ldquo;Let AI choose&rdquo; for a job, with its cover letter. Rewriting either uses another.
-        Reading the job post is free, and a run that fails doesn&apos;t count.
+        Reading the job post is free, and a run that fails doesn&apos;t count.{" "}
+        <Link href={`${TERMS_PATH}#subscriptions`} className={policyLinkClass}>Subscription terms</Link>
       </p>
     </section>
   );

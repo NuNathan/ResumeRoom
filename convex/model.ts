@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { components } from "./_generated/api";
 import { BULLET_KINDS, type ItemData, type PicksArg } from "./validators";
 
 /*
@@ -16,6 +17,15 @@ export async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Id<"user
   const userId = await getAuthUserId(ctx);
   if (userId === null) throw new ConvexError("Sign in to continue.");
   return userId;
+}
+
+/**
+ * The address the person signs up and is reached with: the one they verified with an email
+ * sign-up, or else their Google account's. Null when there's neither.
+ */
+export async function accountEmail(ctx: QueryCtx | MutationCtx, userId: Id<"users">): Promise<string | null> {
+  const verified = await ctx.runQuery(components.authEmail.verifiedEmails.getPrimaryEmail, { userId });
+  return verified ?? (await ctx.db.get("users", userId))?.email ?? null;
 }
 
 type Owned = TableNames & ("profiles" | "items" | "bullets" | "resumes" | "picks");

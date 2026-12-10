@@ -1,9 +1,9 @@
 import { ConvexError, v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { components, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { cleanText, getProfile, requireUser } from "./model";
+import { accountEmail, cleanText, getProfile, requireUser } from "./model";
 import { billingSummary } from "./billing";
 import { sampleState } from "../lib/seed";
 import type { ItemData } from "./validators";
@@ -15,7 +15,7 @@ export const info = query({
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
     const user = await ctx.db.get("users", userId);
-    const email = await ctx.runQuery(components.authEmail.verifiedEmails.getPrimaryEmail, { userId });
+    const email = await accountEmail(ctx, userId);
     // Their plan and AI use this month: null without a plan.
     return { signUpMethod: user?.signUpMethod ?? null, email, billing: await billingSummary(ctx, userId) };
   },
@@ -23,7 +23,8 @@ export const info = query({
 
 /**
  * Create the profile on first visit. Email sign-ups pass the name they gave when they
- * signed up; the contact email starts as the address they verified.
+ * signed up; Google sign-ups start with their Google name. The contact email starts as
+ * the account's address.
  */
 export const ensureProfile = mutation({
   args: { name: v.optional(v.string()) },
@@ -31,10 +32,11 @@ export const ensureProfile = mutation({
   handler: async (ctx, { name }) => {
     const userId = await requireUser(ctx);
     if (await getProfile(ctx, userId)) return null;
-    const email = await ctx.runQuery(components.authEmail.verifiedEmails.getPrimaryEmail, { userId });
+    const email = await accountEmail(ctx, userId);
+    const given = name?.trim() || (await ctx.db.get("users", userId))?.name || "";
     await ctx.db.insert("profiles", {
       userId,
-      name: cleanText(name?.trim() ?? "", 200),
+      name: cleanText(given, 200),
       email: email ?? "",
       phone: "",
     });

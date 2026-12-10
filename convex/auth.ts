@@ -2,6 +2,7 @@ import { components, internal } from "./_generated/api";
 import { env } from "./_generated/server";
 import { setupConvexAuth } from "@convex-dev/auth/server";
 import { setupEmailPassword } from "@convex-dev/auth/methods/email-password/server";
+import { setupGoogle } from "@convex-dev/auth/methods/google/server";
 
 /** The frontend origin. `next dev` serves on port 3000. */
 const SITE_URL = env.SITE_URL ?? "http://localhost:3000";
@@ -34,3 +35,13 @@ export const {
     recovery: `${SITE_URL}/reset-password`,
   },
 }).attachUserCallbacks({ createUser: internal.users.createUser });
+
+/**
+ * "Continue with Google". Google sends the browser to the component's callback, which sends it
+ * back to the page it started on, here or on localhost. A Google account whose verified email
+ * already has an account signs into that account (see users.createUser).
+ */
+export const { startSignInWithGoogle, completeSignInWithGoogle } = setupGoogle(auth, {
+  component: components.authGoogle,
+  allowedRedirectOrigins: [...new Set([new URL(SITE_URL).origin, "http://localhost:3000"])],
+}).attachUserCallbacks({ createUser: internal.users.createUser, onSignIn: internal.users.googleSignedIn });

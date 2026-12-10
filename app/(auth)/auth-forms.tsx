@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { useConvexAuth } from "convex/react";
+import { useConvexAuth, useMutation } from "convex/react";
 import {
   useCompletePasswordRecovery,
   useSignInWithEmailPassword,
@@ -11,10 +11,13 @@ import {
   useStartPasswordRecovery,
 } from "@convex-dev/auth/methods/email-password/react";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/email-password";
+import { useOauth, useSignInWithGoogle } from "@convex-dev/auth/methods/google/react";
 import { api } from "@/convex/_generated/api";
+import { AccountPolicyNotice } from "@/components/policy-links";
 import { Button, Field } from "@/components/ui";
 import { PENDING_NAME_KEY } from "@/components/app-shell";
-import { authErrorMessage } from "./auth-errors";
+import { GOOGLE_EMAIL_MESSAGE, GOOGLE_EMAIL_NO_PASSWORD } from "@/lib/googleEmail";
+import { authErrorMessage, googleErrorMessage, refusalMessage } from "./auth-errors";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN = DEFAULT_MIN_PASSWORD_LENGTH;
@@ -28,6 +31,21 @@ function useGoToAppWhenSignedIn() {
   }, [isAuthenticated, router]);
 }
 
+/**
+ * After a sign-in or reset finds no email account for an address: the message to show, which
+ * points to Google when the address signs in with Google.
+ */
+function useNoAccountMessage(google = GOOGLE_EMAIL_MESSAGE) {
+  const signsInWithGoogle = useMutation(api.emailAccounts.signsInWithGoogle);
+  return async (email: string, otherwise: string) => {
+    try {
+      return (await signsInWithGoogle({ email })) ? google : otherwise;
+    } catch {
+      return otherwise;
+    }
+  };
+}
+
 function FormError({ children }: { children?: string }) {
   if (!children) return null;
   return (
@@ -37,12 +55,74 @@ function FormError({ children }: { children?: string }) {
   );
 }
 
+/* ---------------------------------------------------------------- Google */
+
+/**
+ * "Continue with Google", then a line before the email form. Google sends the browser back to
+ * this page, where the sign-in finishes by itself; useGoToAppWhenSignedIn then moves on. A
+ * failure on the way back shows here.
+ */
+function ContinueWithGoogle({ policyNoticeId }: { policyNoticeId: string }) {
+  const { signIn } = useSignInWithGoogle(api.auth);
+  const { flowError } = useOauth();
+  const { isLoading } = useConvexAuth();
+  const [leaving, setLeaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function go() {
+    setLeaving(true);
+    setError(undefined);
+    const result = await signIn();
+    // On success the page is already on its way to Google.
+    if (result.status === "error") {
+      setLeaving(false);
+      setError(googleErrorMessage(result.userError));
+    }
+  }
+
+  const message = error ?? (flowError ? googleErrorMessage(flowError) : undefined);
+  return (
+    <div className="mt-8 grid gap-5">
+      <Button
+        type="button"
+        size="lg"
+        onClick={go}
+        disabled={leaving || isLoading}
+        aria-describedby={policyNoticeId}
+        className="w-full gap-2.5"
+      >
+        <GoogleG />
+        {leaving ? "Opening Google…" : "Continue with Google"}
+      </Button>
+      <FormError>{message}</FormError>
+      <div className="flex items-center gap-3 text-sm text-ink-2" aria-hidden>
+        <span className="h-px flex-1 bg-ink/15" />
+        or with your email
+        <span className="h-px flex-1 bg-ink/15" />
+      </div>
+    </div>
+  );
+}
+
+/** Google's "G", in its colours, as Google's sign-in branding asks. */
+function GoogleG() {
+  return (
+    <svg viewBox="0 0 48 48" className="size-5 shrink-0" aria-hidden>
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
+
 /* ---------------------------------------------------------------- Sign in */
 
 export function SignInForm() {
   useGoToAppWhenSignedIn();
   const router = useRouter();
   const { signIn, pending } = useSignInWithEmailPassword(api.auth);
+  const noAccount = useNoAccountMessage();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
@@ -55,8 +135,9 @@ export function SignInForm() {
     setErrors(next);
     if (Object.keys(next).length) return;
     const result = await signIn({ email: email.trim(), password });
-    if (result.status === "complete") router.replace("/library");
-    else setErrors({ form: authErrorMessage(result.userError) });
+    if (result.status === "complete") return router.replace("/library");
+    const message = authErrorMessage(result.userError);
+    setErrors({ form: result.userError.error === "USER_NOT_FOUND" ? await noAccount(email.trim(), message) : message });
   }
 
   return (
@@ -69,7 +150,9 @@ export function SignInForm() {
         </Link>
       </p>
 
-      <form onSubmit={submit} noValidate className="mt-8 grid gap-5">
+      <AccountPolicyNotice id="sign-in-policies" />
+      <ContinueWithGoogle policyNoticeId="sign-in-policies" />
+      <form onSubmit={submit} noValidate className="mt-5 grid gap-5">
         <Field label="Email" error={errors.email}>
           {(p) => (
             <input
@@ -115,7 +198,8 @@ export function SignInForm() {
 
 export function CreateAccountForm() {
   useGoToAppWhenSignedIn();
-  const { signUp, pending } = useSignUpWithEmailPassword(api.auth);
+  // The app's sign-up, which refuses an address that signs in with Google (convex/emailAccounts.ts).
+  const { signUp, pending } = useSignUpWithEmailPassword(api.emailAccounts);
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [errors, setErrors] = useState<Partial<typeof form> & { form?: string }>({});
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -133,6 +217,8 @@ export function CreateAccountForm() {
     const result = await signUp({ email: form.email.trim(), password: form.password });
     if (!result.success) {
       const u = result.userError;
+      const refused = u.error === "OTHER_ERROR" ? refusalMessage(u.cause) : undefined;
+      if (refused) return setErrors({ email: refused });
       const message = authErrorMessage(u);
       if (u.error.startsWith("PASSWORD_")) setErrors({ password: message });
       else if (u.error === "INVALID_EMAIL" || u.error === "EMAIL_TAKEN") setErrors({ email: message });
@@ -173,7 +259,9 @@ export function CreateAccountForm() {
         </Link>
       </p>
 
-      <form onSubmit={submit} noValidate className="mt-8 grid gap-5">
+      <AccountPolicyNotice id="create-account-policies" />
+      <ContinueWithGoogle policyNoticeId="create-account-policies" />
+      <form onSubmit={submit} noValidate className="mt-5 grid gap-5">
         <Field label="Full name" error={errors.name}>
           {(p) => <input {...p} autoComplete="name" className="field" value={form.name} onChange={set("name")} />}
         </Field>
@@ -195,12 +283,16 @@ export function CreateAccountForm() {
           )}
         </Field>
         <FormError>{errors.form}</FormError>
-        <Button type="submit" variant="primary" size="lg" disabled={pending} className="mt-1 w-full">
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          disabled={pending}
+          aria-describedby="create-account-policies"
+          className="mt-1 w-full"
+        >
           {pending ? "Creating account…" : "Create account"}
         </Button>
-        <p className="text-xs text-ink-2">
-          By creating an account you agree to the Terms and Privacy Policy. We never share your resume data.
-        </p>
       </form>
     </>
   );
@@ -216,6 +308,7 @@ export function ResetPassword() {
 
 function RequestReset() {
   const { startPasswordRecovery, pending } = useStartPasswordRecovery(api.auth);
+  const noAccount = useNoAccountMessage(GOOGLE_EMAIL_NO_PASSWORD);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string>();
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -225,8 +318,9 @@ function RequestReset() {
     if (!EMAIL.test(email)) return setError("Enter the email address you signed up with.");
     setError(undefined);
     const result = await startPasswordRecovery({ email: email.trim() });
-    if (result.success) setSentTo(result.sentTo);
-    else setError(authErrorMessage(result.userError));
+    if (result.success) return setSentTo(result.sentTo);
+    const message = authErrorMessage(result.userError);
+    setError(result.userError.error === "EMAIL_NOT_FOUND" ? await noAccount(email.trim(), message) : message);
   }
 
   if (sentTo)

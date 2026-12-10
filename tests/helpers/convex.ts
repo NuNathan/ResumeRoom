@@ -4,6 +4,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { registerCore, sessionIdentity } from "@convex-dev/auth/test";
 import { registerEmail, registerResendStub, sentEmails } from "@convex-dev/auth/components/email/test";
 import { registerPassword } from "@convex-dev/auth/components/password/test";
+import { registerGoogleOauth } from "@convex-dev/auth/components/google/test";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -22,6 +23,7 @@ export function backend() {
   registerCore(t, "auth");
   registerEmail(t, "authEmail");
   registerPassword(t, "authPassword");
+  registerGoogleOauth(t, "authGoogle");
   registerResendStub(t, "resend");
   rateLimiter.register(t, "rateLimiter");
   return t;
@@ -51,7 +53,8 @@ export function visitor(t: Backend) {
 /** Sign up, validate the email from the link, and return a client signed in as that person. */
 export async function signUp(t: Backend, email: string, name = "") {
   const browser = visitor(t);
-  const started = await browser.mutation(api.auth.signUpWithEmailPassword, { email, password: PASSWORD });
+  // The app's sign-up, as the form calls it: it checks for a Google account, then runs Convex Auth's.
+  const started = await browser.mutation(api.emailAccounts.signUpWithEmailPassword, { email, password: PASSWORD });
   if (!started.success) throw new Error(`Sign-up failed: ${JSON.stringify(started.userError)}`);
   const done = await browser.mutation(api.auth.completeSignUpWithEmailPassword, {
     emailCode: await codeFromEmail(t, email),

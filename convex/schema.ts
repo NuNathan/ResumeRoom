@@ -45,7 +45,16 @@ export default defineSchema({
   users: defineTable({
     /** How the account was created, to show the right settings. */
     signUpMethod: v.optional(v.union(v.literal("emailPassword"), v.literal("google"))),
-  }),
+    /** A Google sign-up's email and name, from Google. Email sign-ups keep theirs in the email component and profile. */
+    email: v.optional(v.string()),
+    name: v.optional(v.string()),
+    /**
+     * A Google sign-up's email, lowercased, and whether Google verified it: a verified one can't
+     * also start an email sign-up (see emailAccounts.ts). Updated at each Google sign-in.
+     */
+    emailKey: v.optional(v.string()),
+    emailVerified: v.optional(v.boolean()),
+  }).index("by_emailKey", ["emailKey"]),
 
   profiles: defineTable({
     ...owned,

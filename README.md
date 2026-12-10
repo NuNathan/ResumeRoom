@@ -3,6 +3,19 @@
 Keep everything resume-worthy in one library, then pick the best of it for each job.
 Next.js frontend, [Convex](https://convex.dev) backend, [Convex Auth](https://docs.convex.dev/auth/convex-auth/) for sign-in.
 
+## Public policies
+
+`/privacy` and `/terms` are public. Both need two settings in the Next.js environment, and a production build
+stops without them (development shows a placeholder):
+
+- `LEGAL_OPERATOR_NAME`: who operates Resume Room, as the other party to the terms and the privacy contact. Your
+  full legal name, or your business's registered name.
+- `SUPPORT_EMAIL`: the public inbox for privacy, account, and billing requests.
+
+Use `.env.local` for local development and the frontend host's environment settings for production, then redeploy
+after changes. The terms are governed by Alberta law. After changing either page, update the date in
+`app/(policies)/policy-document.tsx`.
+
 ## Backend setup
 
 The Convex deployment won't accept a push until these are set (`npx convex env set NAME value`):
@@ -13,12 +26,35 @@ The Convex deployment won't accept a push until these are set (`npx convex env s
 | `SENDER_EMAIL` | From address. `onboarding@resend.dev` works with no domain setup, but Resend then only delivers to the email on your Resend account. To let anyone sign up, verify a domain in Resend and use an address on it. |
 | `SENDER_NAME` | Optional. Defaults to "Resume Room". |
 | `SITE_URL` | Where the frontend is served. Emailed links point here. Defaults to `http://localhost:3000`. |
+| `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` | The Google OAuth client for "Continue with Google" (see [Google sign-in](#google-sign-in)). |
 | `GEMINI_API_KEY` | Optional. A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Turns on reading job links and researching companies. |
 | `ANTHROPIC_API_KEY` | Optional. A Claude API key from [platform.claude.com](https://platform.claude.com). Turns on AI picks and AI cover letters. Without it, "Let AI choose" falls back to keyword matching in the browser, and the cover letter offers only the template. |
 | `STRIPE_SECRET_KEY` | Optional. A Stripe secret key (`sk_test_...` while testing). Turns on paid plans. Without it, the account page says plans aren't available yet. |
 | `STRIPE_WEBHOOK_SECRET` | Optional. The signing secret (`whsec_...`) of the Stripe webhook below. Without it, Stripe's news about payments is refused, so plans never start. |
 
 Production needs its own values (`npx convex env set --prod ...`), with `SITE_URL` set to the real domain.
+
+## Google sign-in
+
+"Continue with Google" is on the sign-in and create-account pages, next to email and password.
+
+1. In Google Cloud, under Google Auth Platform, set up the consent screen (audience External; scopes `openid`,
+   `userinfo.email`, `userinfo.profile`, which need no Google review). Then create a **Web application** client with
+   the redirect URI `https://<deployment>.convex.site/oauth/google/callback`. Leave JavaScript origins empty.
+2. `npx convex env set AUTH_GOOGLE_CLIENT_ID ...` and `npx convex env set AUTH_GOOGLE_CLIENT_SECRET ...`.
+3. While the app is in Testing in Google, only the test users listed there can sign in. Publish it under Audience
+   when launching. A production deployment has its own `.convex.site` address, so add its redirect URI too.
+
+Google sends the browser to the component's callback, which sends it back to the page it started from: only
+`SITE_URL` and `http://localhost:3000` are allowed (`allowedRedirectOrigins` in `convex/auth.ts`).
+
+**One account per email.** A Google account whose email Google has verified, matching an address someone verified
+by signing up with email, signs into that account (`users.createUser`). Otherwise it's a new account, which takes
+its name and email from Google and has no password. The other way round, an email sign-up on an address a Google
+account has verified is refused before any account is made or email sent, and the person is pointed to Google
+(`convex/emailAccounts.ts`, which the sign-up form calls instead of Convex Auth's sign-up directly). Sign-in and
+"Forgot your password?" also say an address signs in with Google, rather than "no account". An address Google hasn't
+verified never blocks anything. These lookups are limited per IP, so they can't be used to list who has an account.
 
 ## AI
 

@@ -4,6 +4,7 @@ import { useContext, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { AppContext, errorMessage, openBillingPortal, startCheckout, usePlans } from "@/lib/store";
 import type { Billing } from "@/lib/types";
+import { TERMS_PATH, policyLinkClass } from "./policy-links";
 import { Button, Dialog, buttonClass, toast } from "./ui";
 
 /** Where the plans are, on the account page. */
@@ -135,8 +136,9 @@ export function PlansDialog() {
         <>
           <PlanChoices busy={busy} onChoose={checkout} />
           <p className="mt-4 text-xs text-ink-2">
-            One AI application is &ldquo;Let AI choose&rdquo; for a job, with its cover letter. Monthly, through Stripe; cancel any
-            time.
+            One AI application is &ldquo;Let AI choose&rdquo; for a job, with its cover letter. Plans renew monthly through
+            Stripe and you can cancel anytime.{" "}
+            <Link href={`${TERMS_PATH}#subscriptions`} onClick={close} className={policyLinkClass}>Subscription terms</Link>
           </p>
         </>
       )}

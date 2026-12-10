@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import auth from "@convex-dev/auth/convex.config.js";
 import authEmail from "@convex-dev/auth/components/email/convex.config.js";
 import authPassword from "@convex-dev/auth/components/password/convex.config.js";
+import authGoogle from "@convex-dev/auth/components/google/convex.config.js";
 import resend from "@convex-dev/resend/convex.config.js";
 import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
 import stripe from "@convex-dev/stripe/convex.config.js";
@@ -17,6 +18,12 @@ const app = defineApp({
      */
     SENDER_EMAIL: v.string(),
     SENDER_NAME: v.optional(v.string()),
+    /**
+     * "Continue with Google": the OAuth client's id and secret, from Google Cloud (Google Auth
+     * Platform > Clients). Its redirect URI is <deployment>.convex.site/oauth/google/callback.
+     */
+    AUTH_GOOGLE_CLIENT_ID: v.string(),
+    AUTH_GOOGLE_CLIENT_SECRET: v.string(),
     /** Where the frontend is served. Emailed links point here. */
     SITE_URL: v.optional(v.string()),
     /**
@@ -42,6 +49,11 @@ const app = defineApp({
 app.use(auth);
 app.use(authEmail);
 app.use(authPassword);
+// Google sends people back to <deployment>.convex.site/oauth/google/callback.
+app.use(authGoogle, {
+  httpPrefix: "/oauth/google",
+  env: { CLIENT_ID: app.env.AUTH_GOOGLE_CLIENT_ID, CLIENT_SECRET: app.env.AUTH_GOOGLE_CLIENT_SECRET },
+});
 app.use(resend);
 app.use(rateLimiter);
 app.use(stripe);
