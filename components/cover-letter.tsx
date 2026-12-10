@@ -7,8 +7,8 @@ import { plural } from "@/lib/format";
 import { errorMessage, startLetter } from "@/lib/store";
 import type { AiLive, AiRun, CoverLetter, Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
-import { CompanyNotes, JobNotes, RunSteps, Thinking } from "./ai-notes";
-import { planFor, writesLetter } from "@/convex/aiPlan";
+import { CompanyNotes, JobNotes, RunSteps, Thinking, Warning } from "./ai-notes";
+import { planFor, settledRun, writesLetter } from "@/convex/aiPlan";
 import { Button, Field, cx, toast } from "./ui";
 
 /**
@@ -28,7 +28,9 @@ export function CoverLetterEditor({
   const state = useApp();
   const letter = resume.letter;
   // Runs that write the letter: on its own, or alongside the resume's picks.
-  const run = resume.ai && writesLetter(resume.ai) ? resume.ai : undefined;
+  // A run past its time limit has died; it shows as failed, so it can't hold the tab up.
+  const ai = resume.ai && settledRun(resume.ai);
+  const run = ai && writesLetter(ai) ? ai : undefined;
   const [starting, setStarting] = useState(false);
   /** The letter before this tab asked AI for one (null for none), for Undo. */
   const [before, setBefore] = useState<CoverLetter | null | undefined>(undefined);
@@ -94,6 +96,8 @@ export function CoverLetterEditor({
           </span>
         </p>
       )}
+      {/* What the letter was written without, like a job post that couldn't be read. */}
+      {!working && letter && run?.task === "letter" && run.status === "done" && run.note && <Warning text={run.note} />}
       {working ? (
         <Writing resume={resume} run={run?.status === "running" ? run : undefined} live={run?.status === "running" ? live : null} />
       ) : letter ? (

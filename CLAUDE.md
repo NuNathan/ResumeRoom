@@ -11,3 +11,11 @@ Convex agent skills for common tasks can be installed by running
 `npx convex ai-files install`.
 
 <!-- convex-ai-end -->
+
+## Exception: where the Convex tests live
+
+The guidelines say Convex test files belong under `convex/`. This project keeps them in
+`tests/convex/` instead, with the other Vitest suites (see `tests/README.md` and
+`vitest.config.ts`); `tests/helpers/convex.ts` builds the module map from `../../convex/**/*.ts`.
+Keep new Convex tests there. Moved under `convex/`, they'd be type-checked by `convex/tsconfig.json`,
+which doesn't know the `@/` path alias they import through.

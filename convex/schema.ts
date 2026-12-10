@@ -10,6 +10,7 @@ import {
   maxPages,
   sheetSize,
   paper,
+  subscriptionStatus,
   aiCallLog,
   aiLive,
   aiRun,
@@ -34,6 +35,7 @@ const owned = { userId: v.id("users") };
  * Relational model. Resumes don't copy library data: they point at it.
  *
  *   users ─┬─ profiles (1:1)           name and contact details printed on every resume
+ *          ├─ billing (1:1) ──> plans  subscription, monthly AI runs, admin override
  *          ├─ items ── bullets         the library; bullets are single lines under an item
  *          └─ resumes ── picks ──> items (and bullets)
  *
@@ -137,6 +139,81 @@ export default defineSchema({
 
   /** One row per call to a model, linked to its run by `run`. */
   aiCallLogs: defineTable(aiCallLog).index("by_run", ["run"]),
+
+  /*
+   * Payment, ready for a monthly Stripe subscription. Nothing reads or writes these yet.
+   */
+
+  /** The tiers on offer. Edited in the dashboard; what's charged is the Stripe price. */
+  plans: defineTable({
+    /** A stable name for code to use: "pro". */
+    key: v.string(),
+    /** What people see: "Pro". */
+    name: v.string(),
+    /** AI runs a month on this tier. */
+    runsPerMonth: v.number(),
+    /** The monthly price in the smallest unit of the currency (cents), for showing. */
+    priceCents: v.number(),
+    /** Three-letter ISO code, lowercase as Stripe writes it: "usd". */
+    currency: v.string(),
+    /** The Stripe Price (price_...) a checkout for this tier uses. */
+    stripePriceId: v.optional(v.string()),
+    /** Whether new subscriptions can choose it. Old tiers stay for people still on them. */
+    active: v.boolean(),
+    /** Order on the pricing page. */
+    order: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_stripePriceId", ["stripePriceId"]),
+
+  /**
+   * One per person: what they pay for, how many AI runs they get a month, and how many they've
+   * used since the period began. Kept off `users`, which Convex Auth reads on every request.
+   */
+  billing: defineTable({
+    ...owned,
+    /** Whether they have a subscription in good standing (Stripe says active or trialing). */
+    paying: v.boolean(),
+    /** Their tier. Missing for someone who hasn't subscribed. */
+    planId: v.optional(v.id("plans")),
+    /** AI runs allowed this period: the tier's, copied when they subscribe or change tier. */
+    runsPerMonth: v.number(),
+    /** AI runs used since `periodStart`. Set back to 0 when a new period starts. */
+    runsUsed: v.number(),
+    /** When the current period began, in ms. */
+    periodStart: v.number(),
+    /** The billing date: when this period ends, the card is charged and `runsUsed` starts again. */
+    billingDate: v.number(),
+    /** Admin override: unlimited AI runs without paying. */
+    unlimited: v.boolean(),
+    /** Why `unlimited` was given, and by whom. */
+    unlimitedNote: v.optional(v.string()),
+
+    /* Stripe. Set by the checkout and kept up to date by its webhooks. */
+    /** The Stripe Customer (cus_...). Made once, at their first checkout, and kept after they cancel. */
+    stripeCustomerId: v.optional(v.string()),
+    /** The Stripe Subscription (sub_...). */
+    stripeSubscriptionId: v.optional(v.string()),
+    /** The subscription's status, as Stripe last reported it. */
+    subscriptionStatus: v.optional(subscriptionStatus),
+    /** Whether it ends at `billingDate` instead of renewing. */
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    /** When it was canceled, in ms. */
+    canceledAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_stripeCustomerId", ["stripeCustomerId"])
+    .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
+
+  /** Stripe webhook events already handled. Stripe can deliver one more than once; apply it once. */
+  stripeEvents: defineTable({
+    /** The event's id (evt_...). */
+    eventId: v.string(),
+    /** "customer.subscription.updated" and the like. */
+    type: v.string(),
+    receivedAt: v.number(),
+  }).index("by_eventId", ["eventId"]),
 
   /** One row per item on a resume. */
   picks: defineTable({

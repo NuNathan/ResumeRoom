@@ -19,7 +19,7 @@ import { DEFAULT_SIZE, sameSize, type SheetSize } from "@/lib/size";
 import { SortableSections, type SectionBlock } from "./sortable-sections";
 import { CoverLetterEditor } from "./cover-letter";
 import { CompanyNotes, JobNotes, RunSteps, Steps, Thinking, Warning } from "./ai-notes";
-import { needsJob, planFor, writesLetter } from "@/convex/aiPlan";
+import { needsJob, planFor, settledRun, writesLetter } from "@/convex/aiPlan";
 import { MAX_PAGES } from "@/convex/validators";
 import { Button, Segmented, cx, toast } from "./ui";
 
@@ -78,7 +78,9 @@ function Composer({ resume }: { resume: Resume }) {
   const [jobOpen, setJobOpen] = useState(!resume.target.posting || Object.keys(resume.picks).length === 0);
 
   // What a running AI run has so far: its thinking, and its picks or letter as they come in.
-  const running = resume.ai?.status === "running" && resume.ai.task !== "job" ? resume.ai : undefined;
+  // A run past its time limit has died; it shows as failed, so it can't hold the page up.
+  const aiRun = resume.ai && settledRun(resume.ai);
+  const running = aiRun?.status === "running" && aiRun.task !== "job" ? aiRun : undefined;
   const live = useAiLive(resume.id, !!running);
   const streamedPicks = running?.task === "tailor" && live?.picks?.length ? live.picks : undefined;
   const streamedLetter = running && writesLetter(running) ? live?.letter : undefined;
@@ -149,7 +151,7 @@ function Composer({ resume }: { resume: Resume }) {
   /** The server run this tab has watched, so a result from days ago doesn't show as news. */
   const [watched, setWatched] = useState<string | null>(null);
   // Reading the job and choosing both show in the job panel; the letter has its own tab.
-  const run = resume.ai && resume.ai.task !== "letter" ? resume.ai : undefined;
+  const run = aiRun && aiRun.task !== "letter" ? aiRun : undefined;
   // Steps advance from state, so React's double-mount in dev and hidden routes can't strand a run.
   const latest = useRef({ resume, items });
   useEffect(() => {
@@ -229,6 +231,8 @@ function Composer({ resume }: { resume: Resume }) {
     } catch (e) {
       toast(errorMessage(e, "Couldn't start AI. Check your connection and try again."));
       setAi({ status: "idle" });
+      // Nothing started, so there's nothing to undo: a later run mustn't offer these picks back.
+      setUndoTo(null);
     }
   }
 

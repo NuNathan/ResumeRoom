@@ -91,12 +91,20 @@ describe("how a job is worked", () => {
     expect(workMode("HYBRID")).toBe("Hybrid");
     expect(workMode("onsite")).toBe("On-site");
     expect(workMode("remote (Canada)")).toBe("Remote (Canada)");
+    expect(workMode("Remote - Canada")).toBe("Remote (Canada)");
+    expect(workMode("Hybrid: Toronto, ON")).toBe("Hybrid (Toronto, ON)");
+    expect(workMode("Remote, North America")).toBe("Remote (North America)");
   });
 
   test("not a line that only starts with the word", () => {
     expect(workMode("Remote team of 12 engineers across three time zones")).toBeNull();
     expect(workMode("Led remote onboarding")).toBeNull();
     expect(workMode("Toronto, ON")).toBeNull();
+    // A line that goes on after a dash or colon is still a line.
+    expect(workMode("Remote: led a team of 5")).toBeNull();
+    expect(workMode("Hybrid – mentored 4 engineers")).toBeNull();
+    expect(workMode("Remote - Built APIs")).toBeNull();
+    expect(workMode("Remote (worked with 3 teams)")).toBeNull();
   });
 
   test("goes after the place, once", () => {

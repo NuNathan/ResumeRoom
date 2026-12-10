@@ -70,10 +70,13 @@ names are in `convex/aiPrompt.ts`, and which steps a run needs is decided in `co
   told about it). If a run leaves that item out, it stays with just your lines, as your pick (`withYourLines` in
   `lib/pick.ts`). Trimming to fit the page never drops your lines.
 - **Reuse.** A summary or research is redone only when the post or company changes, so picks and letters don't pay for
-  reading again.
+  reading again. A link that couldn't be read is tried again on the next run.
 - **Limits.** Each person gets 15 runs at once and 40 a day (`convex/ai.ts`). If Sonnet declines a request, the API
-  retries it on its default fallback model; Haiku has no fallback.
-- Some job sites (LinkedIn, Indeed) block automated readers. Then the app asks for the post's text.
+  retries it on its default fallback model; Haiku has no fallback. A run still going after 12 minutes has died
+  (Convex stops actions at 10): it's ended as failed, so another can start (`RUN_TIMEOUT` in `convex/aiPlan.ts`).
+- Some job sites (LinkedIn, Indeed) block automated readers. With nothing else to go on, a run stops there and asks
+  for the post's text, rather than picking or writing from the job title alone.
+- **Picks and letter together.** If the picks fail, the letter being written alongside is stopped and not saved.
 - **Run log.** Every run gets a row in `aiRunLogs` (task, plan, the job as it was, status, time taken, and totals),
   and every model call one in `aiCallLogs` (agent, model asked for and model that answered, tokens in and out,
   thinking, cache reads and writes, Gemini searches and pages read, time to first token, time taken, and an

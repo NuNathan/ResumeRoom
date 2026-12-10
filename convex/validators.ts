@@ -293,3 +293,15 @@ export const picksArg = v.array(
   }),
 );
 export type PicksArg = Infer<typeof picksArg>;
+
+/** A Stripe subscription's status, as Stripe names it. */
+export const subscriptionStatus = v.union(
+  v.literal("incomplete"),
+  v.literal("incomplete_expired"),
+  v.literal("trialing"),
+  v.literal("active"),
+  v.literal("past_due"),
+  v.literal("canceled"),
+  v.literal("unpaid"),
+  v.literal("paused"),
+);

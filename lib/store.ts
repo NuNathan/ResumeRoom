@@ -137,11 +137,12 @@ function picksArg(picks: Record<string, ResumePick>) {
   }));
 }
 
-function patchResume(store: OptimisticLocalStore, id: string, fn: (r: Resume) => Resume) {
+/** `edit: false` for a change that isn't an edit, like the size fitting found: it keeps its place in the list. */
+function patchResume(store: OptimisticLocalStore, id: string, fn: (r: Resume) => Resume, edit = true) {
   const list = store.getQuery(api.resumes.list, {});
   if (!list) return;
   const now = Date.now();
-  const next = (list as unknown as Resume[]).map((r) => (r.id === id ? { ...fn(r), updatedAt: now } : r));
+  const next = (list as unknown as Resume[]).map((r) => (r.id === id ? { ...fn(r), ...(edit && { updatedAt: now }) } : r));
   next.sort((a, b) => b.updatedAt - a.updatedAt);
   store.setQuery(api.resumes.list, {}, next as unknown as typeof list);
 }
@@ -175,11 +176,17 @@ export function updateResume(id: string, patch: ResumePatch) {
     { id: resumeId(id), ...patch },
     {
       optimisticUpdate: (store) =>
-        patchResume(store, id, (r) => {
-          const next = { ...r, ...patch };
-          if (patch.letter === null) delete next.letter;
-          return next as Resume;
-        }),
+        patchResume(
+          store,
+          id,
+          (r) => {
+            const next = { ...r, ...patch };
+            if (patch.letter === null) delete next.letter;
+            return next as Resume;
+          },
+          // As the server decides: the size alone isn't an edit.
+          !Object.entries(patch).every(([k, v]) => k === "size" || v === undefined),
+        ),
     },
   );
 }

@@ -59,6 +59,7 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => {
     const final = fake.usage[name as "picks" | "letter"];
     const s = {
       currentMessage: undefined as Message | undefined,
+      aborted: false,
       async *[Symbol.asyncIterator]() {
         fake.log.push(`${name}: started`);
         const thinking = { type: "thinking", thinking: `${name} is thinking` };
@@ -68,6 +69,7 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => {
         s.currentMessage = { content: [thinking, { type: "text", text: text.slice(0, text.length / 2) }], stop_reason: null };
         yield {};
         await hold();
+        if (s.aborted) throw new Error("Request was aborted.");
         s.currentMessage = { content: [thinking, { type: "text", text }], stop_reason: stop(), ...final };
         yield {};
         fake.log.push(`${name}: done`);
@@ -75,6 +77,7 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => {
       finalMessage: async () => s.currentMessage!,
       abort() {
         fake.log.push(`${name}: stopped`);
+        s.aborted = true;
       },
     };
     return s;
@@ -101,6 +104,18 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => {
     }
   }
   return { ...real, default: Anthropic };
+});
+
+// Gemini, when a test turns it on, is always too busy: reading and research fail.
+vi.mock("@google/genai", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@google/genai")>();
+  const busy = async () => {
+    throw new Error("429 Too Many Requests");
+  };
+  class GoogleGenAI {
+    models = { generateContentStream: busy, generateContent: busy };
+  }
+  return { ...real, GoogleGenAI };
 });
 
 afterEach(() => {
@@ -207,6 +222,23 @@ describe("choosing and writing the cover letter together", () => {
     const [log] = await t.query(internal.aiLog.recent, { resumeId: id });
     expect(log).toMatchObject({ status: "done", letterError: "Claude wouldn't write this letter. Try the template instead." });
     expect(log.callLog.find((c) => c.agent === "writer")).toMatchObject({ status: "refused", stopReason: "refusal" });
+  });
+
+  test("when the picks fail, the letter stops and the one there stays", async () => {
+    const { t, alice, id, args } = await startTogether();
+    const mine = { to: "Acme", greeting: "Hi,", body: "My own words.", closing: "Thanks," };
+    await t.run((ctx) => ctx.db.patch("resumes", id, { letter: mine }));
+    fake.picks = "not an answer";
+    fake.holdLetter = () => until(() => fake.log.includes("letter: stopped"));
+    await t.action(internal.aiRun.tailor, args);
+
+    expect(fake.log).toContain("letter: stopped");
+    expect(fake.log).not.toContain("letter: done");
+    const r = await resume(alice, id);
+    expect(r.letter).toEqual(mine);
+    expect(r.ai).toMatchObject({ status: "error" });
+    const [log] = await t.query(internal.aiLog.recent, { resumeId: id });
+    expect(log.callLog.find((c) => c.agent === "writer")).toMatchObject({ status: "stopped" });
   });
 
   test("a run that's ended partway doesn't save its letter", async () => {
@@ -327,5 +359,45 @@ describe("the style", () => {
     expect(fake.asked.letter).toContain(`One page holds a body of about ${words} words`);
     const r = await resume(alice, id);
     expect(r).toMatchObject({ template: "classic", letterTemplate: "compact" });
+  });
+});
+
+describe("with nothing to go on but the link", () => {
+  async function startLetter(target: typeof noTarget, gemini: boolean) {
+    vi.stubEnv("GEMINI_API_KEY", gemini ? "gm-test" : "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
+    const { t, alice } = await twoPeople();
+    await addJob(alice, ["Built the dashboard"]);
+    const id = await alice.mutation(api.resumes.create, { title: "Acme", target });
+    vi.useFakeTimers();
+    expect(await alice.mutation(api.ai.writeLetter, { id, notes: "" })).toBe("started");
+    vi.useRealTimers();
+    const r = await resume(alice, id);
+    const userId = await t.run(async (ctx) => (await ctx.db.get("resumes", id))!.userId);
+    fake.letter = JSON.stringify(letter);
+    return { t, alice, id, args: { userId, resumeId: id, run: r.ai!.id, gemini, notes: "" } };
+  }
+  const link = { ...noTarget, company: "Acme", url: "https://www.linkedin.com/jobs/view/1" };
+
+  test("a letter isn't written from a link that wasn't read", async () => {
+    const { t, alice, id, args } = await startLetter(link, false);
+    await t.action(internal.aiRun.letter, args);
+    expect(fake.log).not.toContain("letter: started");
+    expect((await resume(alice, id)).ai).toMatchObject({ status: "error", error: expect.stringMatching(/Couldn't read the job post at that link/) });
+  });
+
+  test("when reading fails, it says why instead of writing", async () => {
+    const { t, alice, id, args } = await startLetter(link, true);
+    await t.action(internal.aiRun.letter, args);
+    expect(fake.log).not.toContain("letter: started");
+    expect((await resume(alice, id)).ai?.status).toBe("error");
+  });
+
+  test("with the post pasted, the letter is written, and says what was missed", async () => {
+    const { t, alice, id, args } = await startLetter({ ...link, posting: "Build dashboards in React." }, true);
+    await t.action(internal.aiRun.letter, args);
+    const r = await resume(alice, id);
+    expect(r.letter).toEqual(letter);
+    expect(r.ai).toMatchObject({ status: "done", note: expect.stringMatching(/^Couldn't read the job post or research the company this time/) });
   });
 });

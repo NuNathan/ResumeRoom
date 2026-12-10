@@ -5,7 +5,7 @@ import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { env, internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import { LIMITS, cleanText, clearLive, getOwned, getProfile, itemBullets, requireUser, resumePicks, toClientItem, touchResume, writePicks } from "./model";
-import { chooseCompany, jobUrl, planFor } from "./aiPlan";
+import { RUN_TIMEOUT, TIMED_OUT, chooseCompany, jobUrl, planFor } from "./aiPlan";
 import { logRunStart } from "./aiLog";
 import type { LibraryItem } from "./aiPrompt";
 import { UNTITLED, aiLive, cleanMaxPages, aiPick, aiStep, companyResearch, coverLetter, jobSummary, template, type PicksArg } from "./validators";
@@ -33,8 +33,6 @@ const rateLimiter = new RateLimiter(components.rateLimiter, {
   ai: { kind: "token bucket", rate: 40, period: DAY, capacity: 15 },
 });
 
-/** A run that hasn't reported back in this long has died; another can start. */
-const STALE = 12 * 60 * 1000;
 
 /** An id for one run, so a late answer from an older run can't overwrite a newer one. */
 const runId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -49,9 +47,10 @@ async function begin(ctx: MutationCtx, id: Id<"resumes">, task: Task, withLetter
   const resume = await getOwned(ctx, userId, "resumes", id);
   const { gemini, claude } = keys();
   if (task === "job" ? !gemini : !claude) return "off" as const;
-  if (resume.ai?.status === "running" && Date.now() - resume.ai.startedAt < STALE)
+  if (resume.ai?.status === "running" && Date.now() - resume.ai.startedAt < RUN_TIMEOUT)
     throw new ConvexError("AI is already working on this resume. It takes a minute or two.");
-  if (jobUrl(resume.target.url) === null)
+  // The link only matters when it's what gets read: pasted text is read instead.
+  if (!resume.target.posting.trim() && jobUrl(resume.target.url) === null)
     throw new ConvexError("The job post link doesn't look right. Check it, or clear it and paste the post instead.");
   const plan = planFor(task, resume.target, resume, gemini, withLetter);
   if (plan.length === 0) return "current" as const;
@@ -64,8 +63,25 @@ async function begin(ctx: MutationCtx, id: Id<"resumes">, task: Task, withLetter
   await ctx.db.patch("resumes", id, { ai: { id: run, task, status: "running", plan, step: plan[0], startedAt: Date.now() } });
   await clearLive(ctx, id);
   await logRunStart(ctx, resume, run, task, plan);
+  // If the run dies without reporting back (a timeout, a restart), end it so the page doesn't
+  // wait for it forever.
+  await ctx.scheduler.runAfter(RUN_TIMEOUT, internal.ai.expire, { resumeId: id, run });
   return { userId, run, gemini };
 }
+
+/** End a run that's still "running" when its time is up. One that finished is left alone. */
+export const expire = internalMutation({
+  args: { resumeId: v.id("resumes"), run: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { resumeId, run }) => {
+    const resume = await current(ctx, resumeId, run);
+    if (!resume?.ai) return null;
+    await ctx.db.patch("resumes", resumeId, { ai: { ...resume.ai, status: "error", error: TIMED_OUT } });
+    await clearLive(ctx, resumeId);
+    await ctx.runMutation(internal.aiLog.endRun, { resumeId, run });
+    return null;
+  },
+});
 
 /** "off" when the agents for this aren't set up; "current" when there's nothing new to read. */
 const started = v.union(v.literal("started"), v.literal("off"), v.literal("current"));
@@ -417,12 +433,16 @@ export const savePicks = internalMutation({
 
 /** The letter, ending the run. */
 export const finishLetter = internalMutation({
-  args: { resumeId: v.id("resumes"), run: v.string(), letter: coverLetter },
+  args: { resumeId: v.id("resumes"), run: v.string(), letter: coverLetter, note: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { resumeId, run, letter }) => {
+  handler: async (ctx, { resumeId, run, letter, note }) => {
     const resume = await current(ctx, resumeId, run);
     if (!resume?.ai) return null;
-    await ctx.db.patch("resumes", resumeId, { letter: cleanLetter(letter), ai: { ...resume.ai, status: "done" } });
+    await ctx.db.patch("resumes", resumeId, {
+      letter: cleanLetter(letter),
+      // What was missed on the way, like a job post that couldn't be read.
+      ai: { ...resume.ai, status: "done", ...(note && { note: cleanText(note, 600) }) },
+    });
     await clearLive(ctx, resumeId);
     await touchResume(ctx, resumeId);
     return null;

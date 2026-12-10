@@ -207,7 +207,7 @@ describe("writing with AI", () => {
     status: "running" as const,
     plan: ["researching" as const, "writing" as const],
     step: "researching" as const,
-    startedAt: 10,
+    startedAt: Date.now(),
   };
 
   test("starts with your notes, shows progress, and the new letter can be undone", async () => {

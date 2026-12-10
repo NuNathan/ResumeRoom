@@ -61,17 +61,23 @@ export function uid(prefix = "x"): string {
 const WORK_MODE = /^(?:fully\s+|100%\s+)?(remote|hybrid|on[\s-]?site|in[\s-]?office)(.*)$/i;
 const MODE_LABELS: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site", inoffice: "In office" };
 
+/** A place: "Canada", "Toronto, ON", "North America". Capitalized, short, no sentence in it. */
+const PLACE = /^(?:[A-Z][A-Za-zÀ-ÿ.'’-]*|[A-Z][A-Za-zÀ-ÿ.'’-]*,\s*[A-Z]{2}|North America|South America|Latin America|United States|United Kingdom|New Zealand|South Africa)$/;
+
 /**
- * How a job is worked, when that's all a text says: "remote", "Fully Remote", "onsite (Toronto)".
- * Tidied to "Remote", "On-site (Toronto)". Null for anything else, like a sentence that starts
- * with "Remote".
+ * How a job is worked, when that's all a text says: "remote", "Fully Remote", "onsite (Toronto)",
+ * "Remote - Canada". Tidied to "Remote", "On-site (Toronto)", "Remote (Canada)". Null for anything
+ * else, like a line that starts with the word: "Remote team of 12", "Remote: led a team of 5".
  */
 export function workMode(text: string): string | null {
   const m = text.trim().replace(/\.$/, "").match(WORK_MODE);
   if (!m) return null;
+  const label = MODE_LABELS[m[1].toLowerCase().replace(/[\s-]/g, "")];
   const rest = m[2].trim();
-  if (rest && (!/^[(\-–—,:]/.test(rest) || rest.length > 40)) return null;
-  return [MODE_LABELS[m[1].toLowerCase().replace(/[\s-]/g, "")], rest].filter(Boolean).join(" ");
+  if (!rest) return label;
+  // A place in brackets, or after a dash, comma or colon. Anything else is a sentence.
+  const place = (rest.match(/^\(([^()]{1,30})\)$/) ?? rest.match(/^[-–—,:]\s*(.{1,30})$/))?.[1].trim();
+  return place && PLACE.test(place) ? `${label} (${place})` : null;
 }
 
 /** A job's location with how it's worked added at the end: "Toronto, ON · Remote". */

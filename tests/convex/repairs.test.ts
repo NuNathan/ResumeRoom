@@ -22,6 +22,27 @@ describe("moving 'remote' from a job's lines to its location", () => {
     // Running it again changes nothing.
     expect(await t.mutation(internal.repairs.workModeToLocation, {})).toEqual({ moved: 0 });
   });
+
+  test("a line you added under an AI pick goes from it too, so the resume can still be changed", async () => {
+    const { t, alice } = await twoPeople();
+    const job = await addJob(alice, ["Built the API", "Ran the team", "remote"]);
+    const id = await newResume(alice);
+    const [built, , remote] = job.bullets;
+    await alice.mutation(api.resumes.setPicks, { id, picks: [{ itemId: job.id, by: "ai", bullets: [built, remote], yours: [remote] }] });
+
+    expect(await t.mutation(internal.repairs.workModeToLocation, {})).toEqual({ moved: 1 });
+    expect((await resume(alice, id)).picks[job.id]).toEqual({ by: "ai", bullets: [built] });
+    // The resume's picks can still be saved as the page holds them.
+    const picks = (await resume(alice, id)).picks;
+    await alice.mutation(api.resumes.setPicks, { id, picks: Object.entries(picks).map(([itemId, p]) => ({ itemId: itemId as never, ...p })) });
+  });
+
+  test("a line that goes on after the word stays a line", async () => {
+    const { t, alice } = await twoPeople();
+    const job = await addJob(alice, ["Remote: led a team of 5", "Hybrid – mentored 4 engineers"], { location: "Toronto, ON" });
+    expect(await t.mutation(internal.repairs.workModeToLocation, {})).toEqual({ moved: 0 });
+    expect(await bulletIds(alice, job.id)).toEqual(job.bullets);
+  });
 });
 
 describe("an education whose major was read as its school", () => {

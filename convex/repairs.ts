@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { internalMutation } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { internalMutation, type MutationCtx } from "./_generated/server";
 import { addWorkMode, workMode } from "../lib/format";
 import { namesSchool, schoolAndRegion } from "../lib/import/parse";
 
@@ -7,6 +8,18 @@ import { namesSchool, schoolAndRegion } from "../lib/import/parse";
  * One-off repairs to library data that earlier versions of the app got wrong. Run from the
  * dashboard (Functions) or the command line; each is safe to run again.
  */
+
+/**
+ * Take a deleted line out of every resume's pick of its item: the lines picked, and the ones
+ * marked yours. Left in, the resume would refuse every later change to its picks.
+ */
+async function dropLine(ctx: MutationCtx, itemId: Id<"items">, lineId: Id<"bullets">) {
+  for await (const pick of ctx.db.query("picks").withIndex("by_itemId", (q) => q.eq("itemId", itemId))) {
+    if (!pick.bullets?.includes(lineId) && !pick.yours?.includes(lineId)) continue;
+    const yours = pick.yours?.filter((b) => b !== lineId);
+    await ctx.db.patch("picks", pick._id, { bullets: pick.bullets?.filter((b) => b !== lineId), yours: yours?.length ? yours : undefined });
+  }
+}
 
 /**
  * Resume imports used to keep a lowercase "remote" under a job as one of its lines. Move each
@@ -30,10 +43,7 @@ export const workModeToLocation = internalMutation({
       if (!item || (item.kind !== "experience" && item.kind !== "volunteering")) continue;
       await ctx.db.patch("items", item._id, { location: addWorkMode(item.location, mode) });
       await ctx.db.delete("bullets", line._id);
-      for await (const pick of ctx.db.query("picks").withIndex("by_itemId", (q) => q.eq("itemId", item._id))) {
-        if (pick.bullets?.includes(line._id))
-          await ctx.db.patch("picks", pick._id, { bullets: pick.bullets.filter((b) => b !== line._id) });
-      }
+      await dropLine(ctx, item._id, line._id);
       moved++;
     }
     return { moved };
@@ -72,12 +82,7 @@ export const majorFromSchool = internalMutation({
         ...(region && !item.location && { location: region }),
       });
       await ctx.db.delete("bullets", line._id);
-      for await (const pick of ctx.db.query("picks").withIndex("by_itemId", (q) => q.eq("itemId", item._id))) {
-        const drop = (ids?: typeof pick.bullets) => ids?.filter((b) => b !== line._id);
-        const yours = drop(pick.yours);
-        if (pick.bullets?.includes(line._id) || pick.yours?.includes(line._id))
-          await ctx.db.patch("picks", pick._id, { bullets: drop(pick.bullets), yours: yours?.length ? yours : undefined });
-      }
+      await dropLine(ctx, item._id, line._id);
       fixed++;
     }
     return { fixed };

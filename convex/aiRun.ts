@@ -11,7 +11,7 @@ import type { FunctionReturnType } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { env, internalAction, type ActionCtx } from "./_generated/server";
-import { chooseCompany, jobSource, jobUrl, needsCompany, needsJob, sameCompany, type Target } from "./aiPlan";
+import { chooseCompany, jobRead, jobSource, jobUrl, needsCompany, needsJob, sameCompany, type Target } from "./aiPlan";
 import {
   COMPANY_SYSTEM,
   CompanyOutput,
@@ -745,7 +745,17 @@ async function choose(client: Anthropic, m: Meter, live: Live, data: Context, pr
  * Sonnet writes the cover letter, streaming its thinking and the letter. From the resume's
  * picks, or from the whole library when the picks are being chosen at the same time.
  */
-async function write(client: Anthropic, m: Meter, live: Live, data: Context, prep: Prepared, notes: string, fromLibrary: boolean) {
+async function write(
+  client: Anthropic,
+  m: Meter,
+  live: Live,
+  data: Context,
+  prep: Prepared,
+  notes: string,
+  fromLibrary: boolean,
+  /** Stops the letter part way: the picks it was being written alongside failed. */
+  stop?: AbortSignal,
+) {
   const picks = fromLibrary
     ? new Map(data.items.map((i) => [i.id, undefined] as const))
     : new Map(data.picks.map((p) => [p.itemId, p.bullets] as const));
@@ -776,20 +786,33 @@ async function write(client: Anthropic, m: Meter, live: Live, data: Context, pre
     ],
   });
   live.onGone(() => stream.abort());
+  if (stop?.aborted) stream.abort();
+  stop?.addEventListener("abort", () => stream.abort());
   const clock = m.start("writer", "anthropic", MODELS.letter);
   const { message, texts } = await follow(stream, (letterThinking, text) => {
     clock.firstToken();
     const letter = liveLetter(text);
     live.set({ letterThinking, ...(letter && { letter }) });
   }).catch((err) => {
-    clock.end(live.gone ? "stopped" : "error", claudeUsage(MODELS.letter, stream.currentMessage), err);
-    throw live.gone ? new Gone() : err;
+    const stopped = live.gone || !!stop?.aborted;
+    clock.end(stopped ? "stopped" : "error", claudeUsage(MODELS.letter, stream.currentMessage), err);
+    throw stopped ? new Gone() : err;
   });
   clock.end(message.stop_reason === "refusal" ? "refused" : "ok", claudeUsage(MODELS.letter, message));
   if (message.stop_reason === "refusal") throw new Shown("Claude wouldn't write this letter. Try the template instead.");
   const out = finalJson(LetterOutput, texts);
   if (!out) throw new Error(`No letter came back (stop reason ${message.stop_reason}).`);
   return out;
+}
+
+/**
+ * Stop when there's nothing to go on but a link that couldn't be read: picking or writing
+ * from a job title alone isn't worth paying for. Says why reading failed, if it was an error.
+ */
+function onlyTheLink(prep: { target: Target; job?: JobSummary }, failure: unknown) {
+  if (prep.target.posting.trim() || jobRead(prep.job) || !jobUrl(prep.target.url)) return;
+  if (failure) throw failure;
+  throw new Shown("Couldn't read the job post at that link. Paste the post's text in the job details and try again.");
 }
 
 export const tailor = internalAction({
@@ -806,11 +829,7 @@ export const tailor = internalAction({
       const { missed, failure, ...prep } = reading
         ? await prepareOrCarryOn(ctx, ids, data, p, m)
         : { target: data.target, job: data.jobSummary, company: data.companyResearch, missed: undefined, failure: undefined };
-      if (!prep.target.posting.trim() && !prep.job && jobUrl(prep.target.url)) {
-        // Nothing to go on but the link: say why reading it failed, if it was an error.
-        if (failure) throw failure;
-        throw new Shown("Couldn't read the job post at that link. Paste the post's text in the job details and try again.");
-      }
+      onlyTheLink(prep, failure);
 
       const live = liveWriter(ctx, ids);
       const pages = data.maxPages;
@@ -833,19 +852,22 @@ export const tailor = internalAction({
       // while the letter is still being written.
       p.only("choosing");
       p.start("writing");
+      // Without picks the run fails, so the letter stops too: it isn't paid for to the end,
+      // and doesn't replace the one there with nothing to undo it.
+      const stopWriting = new AbortController();
       const picking = choose(client, m, live, data, prep, pages).then(async (r) => {
         await live.drop("thinking", "picks");
         await ctx.runMutation(internal.ai.savePicks, { userId, ...ids, picks: r.picks, template: r.template });
         p.end("choosing");
         return r;
       });
-      const writing = write(client, m, live, data, prep, "", true);
+      picking.catch(() => stopWriting.abort());
+      const writing = write(client, m, live, data, prep, "", true, stopWriting.signal);
       const [picked, wrote] = await Promise.allSettled([picking, writing]);
       await live.settled();
       if (live.gone) return;
-      if (wrote.status === "fulfilled") await ctx.runMutation(internal.ai.saveLetter, { ...ids, letter: wrote.value });
-      // Without picks the run failed, whatever came of the letter.
       if (picked.status === "rejected") throw picked.reason;
+      if (wrote.status === "fulfilled") await ctx.runMutation(internal.ai.saveLetter, { ...ids, letter: wrote.value });
       if (wrote.status === "rejected") {
         if (wrote.reason instanceof Gone) return;
         console.error(wrote.reason);
@@ -872,16 +894,17 @@ export const letter = internalAction({
       const data = await ctx.runQuery(internal.ai.context, { userId, resumeId, run });
       if (!data) return;
       const client = claude();
-      const { target, job, company } = reading
+      const { missed, failure, ...prep } = reading
         ? await prepareOrCarryOn(ctx, ids, data, p, m)
-        : { target: data.target, job: data.jobSummary, company: data.companyResearch };
+        : { target: data.target, job: data.jobSummary, company: data.companyResearch, missed: undefined, failure: undefined };
+      onlyTheLink(prep, failure);
 
       p.only("writing");
       const live = liveWriter(ctx, ids);
-      const letter = await write(client, m, live, data, { target, job, company }, notes, false);
+      const letter = await write(client, m, live, data, prep, notes, false);
       await live.settled();
       await p.settled();
-      await ctx.runMutation(internal.ai.finishLetter, { ...ids, letter });
+      await ctx.runMutation(internal.ai.finishLetter, { ...ids, letter, ...(missed && { note: missed }) });
     });
     return null;
   },

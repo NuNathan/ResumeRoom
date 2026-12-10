@@ -102,10 +102,33 @@ export function writesLetter(run: { task: string; plan: readonly AiStep[] }): bo
   return run.task === "letter" || run.plan.includes("writing");
 }
 
-/** Whether the job post needs reading: there's something to read and it isn't what was read last. */
+/** Whether a job summary has anything in it: false when the reader couldn't find the post. */
+export function jobRead(job?: JobSummary): job is JobSummary {
+  return !!job?.summary.trim();
+}
+
+/**
+ * Whether the job post needs reading: there's something to read, and it isn't what was read
+ * last, or reading it last time found nothing.
+ */
 export function needsJob(t: Target, r: Prepared): boolean {
   const source = jobSource(t);
-  return source !== null && r.jobSummary?.source !== source;
+  return source !== null && (r.jobSummary?.source !== source || !jobRead(r.jobSummary));
+}
+
+/**
+ * How long a run can take. Convex stops an action after 10 minutes; a run still "running"
+ * after this has died without reporting back, so it's ended and another can start.
+ */
+export const RUN_TIMEOUT = 12 * 60 * 1000;
+export const TIMED_OUT = "AI took too long and stopped. Try again.";
+
+/** The run as it stands: one still "running" past the time limit has died, and shows as failed. */
+export function settledRun<R extends { status: "running" | "done" | "error"; startedAt: number; error?: string }>(
+  run: R,
+  now = Date.now(),
+): R {
+  return run.status === "running" && now - run.startedAt > RUN_TIMEOUT ? { ...run, status: "error", error: TIMED_OUT } : run;
 }
 
 /** Whether the company needs researching: its name changed since, or the post will name it. */

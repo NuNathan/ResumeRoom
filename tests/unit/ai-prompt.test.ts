@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
-import { chooseCompany, jobSource, jobUrl, needsCompany, needsJob, planFor, sameCompany, writesLetter } from "@/convex/aiPlan";
+import { RUN_TIMEOUT, TIMED_OUT, chooseCompany, jobSource, jobUrl, needsCompany, needsJob, planFor, sameCompany, settledRun, writesLetter } from "@/convex/aiPlan";
 import {
   LetterOutput,
   PicksOutput,
@@ -128,6 +128,19 @@ describe("what a run does", () => {
     expect(needsJob(withLink, { jobSummary: read() })).toBe(false);
     expect(needsJob({ ...withLink, posting: "We build rockets." }, { jobSummary: read() })).toBe(true);
     expect(needsJob(target(), {})).toBe(false);
+  });
+
+  test("a link that couldn't be read is tried again next time", () => {
+    const withLink = target({ url: "acme.com/jobs/1" });
+    expect(needsJob(withLink, { jobSummary: read({ summary: "", note: "Couldn't read the job post at that link" }) })).toBe(true);
+  });
+
+  test("a run still going past the time limit has died, and shows as failed", () => {
+    const run = { id: "r", status: "running" as const, startedAt: 1_000 };
+    expect(settledRun(run, 1_000 + RUN_TIMEOUT)).toBe(run);
+    expect(settledRun(run, 1_001 + RUN_TIMEOUT)).toEqual({ ...run, status: "error", error: TIMED_OUT });
+    const done = { ...run, status: "done" as const };
+    expect(settledRun(done, 1_001 + RUN_TIMEOUT)).toBe(done);
   });
 
   test("the company is researched once per company", () => {

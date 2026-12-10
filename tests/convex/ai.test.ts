@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "@/convex/_generated/api";
 import { pickPrompt } from "@/convex/aiPrompt";
+import { TIMED_OUT } from "@/convex/aiPlan";
 import { resumeFit } from "@/convex/aiFit";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { CompanyResearch, JobSummary } from "@/convex/validators";
@@ -113,6 +114,37 @@ describe("starting", () => {
     const { alice } = await aiOn();
     const id = await create(alice, { ...noTarget, url: "not a link" });
     await expect(alice.mutation(api.ai.readJob, { id })).rejects.toThrow(/link doesn't look right/);
+  });
+
+  test("a link is only checked when it's what gets read: pasted text is read instead", async () => {
+    const { alice } = await aiOn();
+    const id = await create(alice, { ...noTarget, url: "acme", posting: "Build dashboards in React." });
+    expect(await alice.mutation(api.ai.tailor, { id })).toBe("started");
+  });
+
+  test("a run that never reports back is ended when its time is up", async () => {
+    const { t, alice } = await aiOn();
+    const id = await create(alice, { ...noTarget, posting: "Build dashboards in React." });
+    await alice.mutation(api.ai.tailor, { id });
+    const run = (await runOf(alice, id)).id;
+    const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(scheduled.find((f) => f.name.includes("expire"))).toMatchObject({ args: [{ resumeId: id, run }] });
+
+    await t.mutation(internal.ai.expire, { resumeId: id, run });
+    expect(await runOf(alice, id)).toMatchObject({ status: "error", error: TIMED_OUT });
+    expect((await t.query(internal.aiLog.recent, { resumeId: id }))[0]).toMatchObject({ status: "error", error: TIMED_OUT });
+    // Another can start right away.
+    expect(await alice.mutation(api.ai.tailor, { id })).toBe("started");
+  });
+
+  test("a run that finished in time is left alone", async () => {
+    const { t, alice } = await aiOn();
+    const id = await create(alice, { ...noTarget, posting: "Build dashboards in React." });
+    await alice.mutation(api.ai.tailor, { id });
+    const run = (await runOf(alice, id)).id;
+    await t.mutation(internal.ai.finish, { resumeId: id, run });
+    await t.mutation(internal.ai.expire, { resumeId: id, run });
+    expect((await runOf(alice, id)).status).toBe("done");
   });
 
   test("is rate-limited per person", async () => {

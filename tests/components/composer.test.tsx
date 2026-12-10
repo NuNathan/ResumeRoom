@@ -10,6 +10,7 @@ import { appState, education, experience, profile, resumeOf, skill, summary } fr
 import { renderWithApp, toastAction } from "../helpers/render";
 import { fakeSheetLayout } from "../helpers/layout";
 import { sizeAt } from "@/lib/size";
+import { RUN_TIMEOUT } from "@/convex/aiPlan";
 
 /*
  * The resume page. Store writes are stubbed so we can check exactly what the page asks
@@ -268,7 +269,7 @@ describe("picking", () => {
       useAiLive.mockReturnValue({ run: "run1", thinking: "", picks: [{ itemId: job.id, bullets: [mentored], reason: "Mentoring" }] });
       await setup({
         picks: { [job.id]: { ...aiPick, bullets: [led, cut], yours: [cut] } },
-        ai: { id: "run1", task: "tailor", status: "running", plan: ["choosing"], step: "choosing", startedAt: 0 },
+        ai: { id: "run1", task: "tailor", status: "running", plan: ["choosing"], step: "choosing", startedAt: Date.now() },
       });
       const lines = await screen.findByRole("list", { name: /Lines for Senior Engineer/ });
       const on = (name: RegExp) => within(lines).getByRole("button", { name }).getAttribute("aria-pressed");
@@ -391,7 +392,7 @@ describe("letting the agents choose", () => {
     status: "running" as const,
     plan: ["reading" as const, "researching" as const, "choosing" as const],
     step: "researching" as const,
-    startedAt: 1,
+    startedAt: Date.now(),
   };
 
   test("shows each agent's progress live, then what it picked, and can be undone", async () => {
@@ -522,6 +523,25 @@ describe("letting the agents choose", () => {
     expect(await screen.findByText(/Choosing from 7 items in your library/)).toBeTruthy();
   });
 
+  test("a run that died without reporting back doesn't hold the page: AI can be asked again", async () => {
+    await setup({ ai: { ...tailoring, step: "choosing", startedAt: Date.now() - RUN_TIMEOUT - 1 } });
+    expect(await screen.findByRole("button", { name: /Let AI choose/ })).toBeTruthy();
+    expect(screen.queryByText(/Choosing from 7 items in your library/)).toBeNull();
+  });
+
+  test("a run that couldn't start leaves nothing to undo", async () => {
+    startTailor.mockRejectedValueOnce(new Error("You've used AI a lot today."));
+    const { r, s, view, user } = await setup();
+    await user.click(await screen.findByRole("button", { name: /Let AI choose/ }));
+    await screen.findByText(/Couldn't start AI|used AI a lot today/);
+    // A run started elsewhere lands while this page watches: no Undo back to before the failed start.
+    const run = { ...tailoring, id: "elsewhere", plan: ["choosing" as const], step: "choosing" as const };
+    await view.update({ ...s, resumes: [{ ...r, ai: run }] });
+    await view.update({ ...s, resumes: [{ ...r, ai: { ...run, status: "done" } }] });
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   test("a changed company is pointed out", async () => {
     await setup({ jobSummary: { ...jobSummary, note: "The job post is from Globex, not Acme, so the company was changed." } });
     expect(await screen.findByText(/The job post is from Globex, not Acme/)).toBeTruthy();
@@ -603,7 +623,7 @@ describe("writing the cover letter with the picks", () => {
     plan: ["choosing" as const, "writing" as const],
     step: "choosing" as const,
     alongside: "writing" as const,
-    startedAt: 1,
+    startedAt: Date.now(),
   };
 
   test("starts both at once, shows both, and undo takes both back", async () => {
@@ -665,7 +685,7 @@ describe("reading the job post", () => {
     expect(startReadJob).toHaveBeenCalledWith(r.id);
     await view.update({
       ...s,
-      resumes: [{ ...r, ai: { id: "j", task: "job", status: "running", plan: ["reading", "researching"], step: "reading", startedAt: 1 } }],
+      resumes: [{ ...r, ai: { id: "j", task: "job", status: "running", plan: ["reading", "researching"], step: "reading", startedAt: Date.now() } }],
     });
     expect(screen.getByText("Reading the job post")).toBeTruthy();
     expect(screen.getByText(/takes a few seconds/)).toBeTruthy();
