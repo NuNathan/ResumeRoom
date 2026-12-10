@@ -2,12 +2,12 @@
 
 import { createContext, use, useContext } from "react";
 import { browser } from "react-dom";
-import type { ConvexReactClient } from "convex/react";
+import { useQuery, type ConvexReactClient } from "convex/react";
 import type { OptimisticLocalStore } from "convex/browser";
 import type { FunctionArgs } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { AppState, CoverLetter, Item, Pick as ResumePick, Profile, Resume } from "./types";
+import type { AiLive, AppState, CoverLetter, Item, Pick as ResumePick, Profile, Resume } from "./types";
 
 /**
  * The app's data, backed by Convex. The app shell loads the library and resumes and
@@ -132,6 +132,7 @@ function picksArg(picks: Record<string, ResumePick>) {
     itemId: itemId(id),
     by: p.by,
     bullets: p.bullets?.map(bulletId),
+    yours: p.yours?.map(bulletId),
     reason: p.reason,
   }));
 }
@@ -146,19 +147,24 @@ function patchResume(store: OptimisticLocalStore, id: string, fn: (r: Resume) =>
 }
 
 export async function createResume(
-  input: Pick<Resume, "title" | "target"> & Partial<Pick<Resume, "picks" | "template" | "paper" | "sections">>,
+  input: Pick<Resume, "title" | "target"> & Partial<Pick<Resume, "picks" | "template" | "paper" | "maxPages" | "sections" | "hideContact" | "letterTemplate" | "size" | "autoFit">>,
 ): Promise<string> {
   return await convex().mutation(api.resumes.create, {
     title: input.title,
     target: input.target,
     template: input.template,
     paper: input.paper,
+    maxPages: input.maxPages,
     sections: input.sections,
+    hideContact: input.hideContact,
+    letterTemplate: input.letterTemplate,
+    size: input.size,
+    autoFit: input.autoFit,
     picks: input.picks && picksArg(input.picks),
   });
 }
 
-export type ResumePatch = Partial<Pick<Resume, "title" | "target" | "template" | "paper" | "sections">> & {
+export type ResumePatch = Partial<Pick<Resume, "title" | "target" | "template" | "paper" | "maxPages" | "sections" | "hideContact" | "letterTemplate" | "size" | "autoFit">> & {
   /** A cover letter, or null to remove it. */
   letter?: CoverLetter | null;
 };
@@ -209,6 +215,37 @@ export function setDefaultResume(id: string | null) {
       },
     },
   );
+}
+
+/* ---------- AI ---------- */
+
+/**
+ * What starting AI says: "started" (progress and results arrive on the resume itself),
+ * "off" (the agents for it aren't set up on this deployment) or "current" (nothing new to read).
+ */
+export type AiStart = "started" | "off" | "current";
+
+/** Read the job post (at its link, or as pasted) and research the company. */
+export async function startReadJob(id: string): Promise<AiStart> {
+  return await convex().mutation(api.ai.readJob, { id: resumeId(id) });
+}
+
+/** Start AI choosing what goes on a resume. It reads the job first if it needs to. */
+export async function startTailor(id: string, withLetter = false): Promise<AiStart> {
+  return await convex().mutation(api.ai.tailor, { id: resumeId(id), ...(withLetter && { letter: true }) });
+}
+
+/** Start AI writing a resume's cover letter. It replaces the current letter when it's done. */
+export async function startLetter(id: string, notes: string): Promise<AiStart> {
+  return await convex().mutation(api.ai.writeLetter, { id: resumeId(id), notes });
+}
+
+/**
+ * What a running AI run on this resume has so far. Subscribes only while `running`, so the
+ * frequent updates cost nothing the rest of the time.
+ */
+export function useAiLive(id: string, running: boolean): AiLive | null {
+  return useQuery(api.ai.live, running ? { id: resumeId(id) } : "skip") ?? null;
 }
 
 /* ---------- account ---------- */

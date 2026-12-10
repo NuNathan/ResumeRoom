@@ -12,6 +12,14 @@ describe("the header", () => {
     expect(doc.contact).toEqual(["alex@example.com", "555-0100", "github.com/alex"]);
   });
 
+  test("leaves off the email or phone the resume hides, and keeps its picked links", () => {
+    const gh = link("GitHub", "https://github.com/alex/");
+    const state = { profile: profile(), items: [gh] };
+    expect(compose(state, resumeOf([gh], { hideContact: ["phone"] })).contact).toEqual(["alex@example.com", "github.com/alex"]);
+    expect(compose(state, resumeOf([gh], { hideContact: ["email", "phone"] })).contact).toEqual(["github.com/alex"]);
+    expect(compose(state, resumeOf([gh], { hideContact: [] })).contact).toEqual(["alex@example.com", "555-0100", "github.com/alex"]);
+  });
+
   test("leaves out empty contact details", () => {
     const doc = compose({ profile: profile({ email: "", phone: "" }), items: [] }, resumeOf([]));
     expect(doc.contact).toEqual([]);
@@ -61,6 +69,29 @@ describe("sections", () => {
     const doc = compose({ profile: profile(), items: [job] }, resumeOf([job], { picks: { [job.id]: { by: "you", bullets: [b3, b1] } } }));
     const s = doc.sections[0];
     expect(s.type === "entries" && s.entries[0].bullets).toEqual(["one", "three"]);
+  });
+
+  test("education has no bullets: its lines share one plain line, without repeating the school", () => {
+    const lines = ["State University", "Dean's list", "Coursework: compilers, databases"];
+    const edu = education({ bullets: lines.map((text, n) => ({ id: `eb${n}`, text })) });
+    const doc = compose({ profile: profile(), items: [edu] }, resumeOf([edu]));
+    const s = doc.sections[0];
+    expect(s.type === "entries" && s.entries[0]).toMatchObject({
+      primary: "B.S. Computer Science",
+      secondary: "State University",
+      bullets: [],
+      details: "Dean's list · Coursework: compilers, databases",
+    });
+    const plain = education();
+    const bare = compose({ profile: profile(), items: [plain] }, resumeOf([plain]));
+    expect(bare.sections[0].type === "entries" && bare.sections[0].entries[0].details).toBeUndefined();
+  });
+
+  test("a major prints after the degree, and a line that only repeats it is left out", () => {
+    const edu = education({ degree: "Bachelor of Science", major: "Computer Science", bullets: [{ id: "b1", text: "Computer Science" }, { id: "b2", text: "Dean's list" }] });
+    const doc = compose({ profile: profile(), items: [edu] }, resumeOf([edu]));
+    const s = doc.sections[0];
+    expect(s.type === "entries" && s.entries[0]).toMatchObject({ primary: "Bachelor of Science in Computer Science", details: "Dean's list" });
   });
 
   test("an entry shows its parts", () => {

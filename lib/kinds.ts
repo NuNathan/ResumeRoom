@@ -1,3 +1,4 @@
+import { degreeTitle } from "./format";
 import type { Item, ItemKind, Resume, SectionKind } from "./types";
 
 type KindMeta = {
@@ -125,7 +126,7 @@ export function itemTitle(item: Item): string {
     case "project":
       return item.name;
     case "education":
-      return `${item.degree}, ${item.school}`;
+      return `${degreeTitle(item)}, ${item.school}`;
     case "skill":
       return item.name;
     case "link":

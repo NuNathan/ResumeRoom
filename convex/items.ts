@@ -67,8 +67,11 @@ export const save = mutation({
     for (const bulletId of removed) await ctx.db.delete("bullets", bulletId);
 
     for (const pick of await picksOf(ctx, id)) {
-      if (pick.bullets?.some((b) => removed.has(b)))
-        await ctx.db.patch("picks", pick._id, { bullets: pick.bullets.filter((b) => !removed.has(b)) });
+      if (pick.bullets?.some((b) => removed.has(b)) || pick.yours?.some((b) => removed.has(b)))
+        await ctx.db.patch("picks", pick._id, {
+          bullets: pick.bullets?.filter((b) => !removed.has(b)),
+          yours: pick.yours?.filter((b) => !removed.has(b)),
+        });
     }
     return id;
   },
@@ -109,6 +112,8 @@ const removedItem = v.object({
       reason: v.optional(v.string()),
       /** Positions into `bullets`. Missing means every bullet. */
       bulletIndexes: v.optional(v.array(v.number())),
+      /** Positions into `bullets` of the lines you added under an AI pick. */
+      yourIndexes: v.optional(v.array(v.number())),
     }),
   ),
 });
@@ -129,6 +134,7 @@ export const remove = mutation({
         by: p.by,
         reason: p.reason,
         bulletIndexes: p.bullets?.flatMap((b) => (index.has(b) ? [index.get(b)!] : [])),
+        yourIndexes: p.yours?.flatMap((b) => (index.has(b) ? [index.get(b)!] : [])),
       });
       await ctx.db.delete("picks", p._id);
     }
@@ -156,6 +162,7 @@ export const restore = mutation({
         by: p.by,
         reason: p.reason,
         bullets: p.bulletIndexes?.flatMap((i) => (bulletIds[i] ? [bulletIds[i]] : [])),
+        yours: p.yourIndexes?.flatMap((i) => (bulletIds[i] ? [bulletIds[i]] : [])),
       });
     }
     return itemId;

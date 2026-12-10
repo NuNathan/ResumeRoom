@@ -1,4 +1,5 @@
 import type { Bullet, Item, ItemKind, ItemOf } from "../types";
+import { addWorkMode, workMode } from "../format";
 
 /*
  * Turns the text of a resume into library items, with rules rather than a model.
@@ -247,8 +248,11 @@ const BARE_CITY = new RegExp(String.raw`^${CITY}$`);
 const TRAILING_LOCATION = new RegExp(String.raw`(?:,|\s[-–—|]|\s)\s*(${CITY},\s*(?:${US_STATES}|${COUNTRIES})|Remote|Hybrid)\s*$`);
 
 export function isLocation(text: string): boolean {
-  return LOCATION.test(text.trim());
+  return LOCATION.test(text.trim()) || workMode(text) !== null;
 }
+
+/** "Acme Corp - remote": how the job is worked, written after the company. */
+const TRAILING_MODE = /(?:,|\s[-–—|])\s*((?:fully\s+)?(?:remote|hybrid|on-?site))\s*$/i;
 
 function urlsIn(text: string): string[] {
   const withoutEmails = text.replace(new RegExp(EMAIL.source, "g"), " ");
@@ -303,6 +307,8 @@ type Head = { parts: string[]; dates: Dates | null; location?: string; url?: str
 function parseHead(lines: string[]): Head {
   let dates: Dates | null = null;
   let location: string | undefined;
+  // How the job is worked, kept apart so it goes after the place: "Toronto, ON · Remote".
+  let mode: string | undefined;
   let url: string | undefined;
   const parts: string[] = [];
   for (const line of lines) {
@@ -321,8 +327,18 @@ function parseHead(lines: string[]): Head {
     for (const u of urls) text = text.replace(u, " | ");
     text = text.replace(/[([]\s*\|[\s|,;]*[)\]]/g, " | ");
     for (let seg of segments(text)) {
-      seg = seg.replace(/^\(|\)$/g, "").trim();
+      seg = unwrap(seg);
       if (!seg || /^[-–—|,]+$/.test(seg) || DURATION.test(seg)) continue;
+      const worked = workMode(seg);
+      if (worked) {
+        mode ??= worked;
+        continue;
+      }
+      const trailingMode = seg.match(TRAILING_MODE);
+      if (trailingMode && trailingMode.index! > 0) {
+        mode ??= workMode(trailingMode[1]) ?? undefined;
+        seg = seg.slice(0, trailingMode.index).trim();
+      }
       if (!location && isLocation(seg)) {
         location = seg;
         continue;
@@ -337,7 +353,20 @@ function parseHead(lines: string[]): Head {
       parts.push(seg);
     }
   }
-  return { parts, dates, location, url };
+  return { parts, dates, location: mode ? addWorkMode(location, mode) : location, url };
+}
+
+/**
+ * Takes off a bracket a split left behind, "(2019" or "Remote)", or one around the whole part,
+ * "(Remote)". A pair inside stays: "Bachelor of Science (First Class Honours)".
+ */
+function unwrap(seg: string): string {
+  const count = (c: string) => seg.split(c).length - 1;
+  const [open, close] = [count("("), count(")")];
+  if (open === 1 && close === 1 && seg.startsWith("(") && seg.endsWith(")")) return seg.slice(1, -1).trim();
+  if (open > close) seg = seg.replace(/^\(/, "");
+  if (close > open) seg = seg.replace(/\)$/, "");
+  return seg.trim();
 }
 
 /** "Senior Engineer at Acme" or "Senior Engineer, Acme" when the line had no other separator. */
@@ -415,6 +444,11 @@ function groupEntries(lines: Line[], oneLineTitles = false): Entry[] {
     }
 
     if (mode === "bullet") {
+      // "remote" on its own line isn't the end of the line above; it's taken out as the location.
+      if (workMode(text)) {
+        cur.bullets.push(text);
+        continue;
+      }
       // A bullet that wrapped: indented past the bullet glyph (PDF), or, with no position to
       // go on, no gap and a lowercase start or an unfinished sentence above.
       const known = line.x !== undefined && cur.bulletX !== undefined;
@@ -482,6 +516,12 @@ function experienceFrom(e: Entry, kind: "experience" | "volunteering"): Item | n
     return !isLocation(p);
   });
   if (!role && !org) return null;
+  // "Remote" on a line of its own under the title is where the job was, not something done there.
+  const lines = e.bullets.filter((b) => {
+    const worked = workMode(b);
+    if (worked) location = addWorkMode(location, worked);
+    return !worked;
+  });
   return {
     ...base(),
     kind,
@@ -490,20 +530,106 @@ function experienceFrom(e: Entry, kind: "experience" | "volunteering"): Item | n
     location,
     start: head.dates?.start ?? head.dates?.end ?? "",
     end: head.dates ? (head.dates.start ? head.dates.end : undefined) : undefined,
-    bullets: bullets([...extra, ...e.bullets]),
+    bullets: bullets([...extra, ...lines]),
   } as Item;
 }
 
+/** Coursework or honors on a plain line under an education's title, as this app prints them. */
+function educationDetails(e: Entry): Line[] {
+  const [first, ...rest] = e.head;
+  if (!first || !rest.length) return [];
+  const title = parseHead([first.text]).parts;
+  // Only once the first line names both the degree and the school; else a second line may be the school.
+  const titled = title.length >= 2 || (title.length === 1 && !!splitOne(title[0]));
+  // A school on a later line is part of the title when the first line names none: "Bachelor of
+  // Science, Computer Science" over "University of Calgary".
+  const named = title.some((p) => SCHOOL_WORDS.test(p) && !DEGREE_WORDS.test(p));
+  return rest.filter(
+    (l) =>
+      !findDates(l.text) &&
+      !isLocation(l.text) &&
+      (titled || l.text.includes(" · ")) &&
+      (named || !SCHOOL_WORDS.test(l.text) || l.text.includes(" · ")),
+  );
+}
+
+/** A degree abbreviation before the subject: "B.S. Computer Science", "MSc Statistics". */
+const DEGREE_ABBR = /^((?:(?:b|m|ph|a)\.?\s?(?:s|a|sc|eng|f\.?\s?a|b\.?\s?a|d)\.?|mba)(?:\s*\([^()]*\))?)\s+(?=[A-Z])/i;
+
+/** A school's state, province or country written out after it: "University of Calgary, Alberta". */
+const SCHOOL_REGION = new RegExp(
+  String.raw`^(.+?),\s*((?:${COUNTRIES})|Alberta|British Columbia|Manitoba|New Brunswick|Newfoundland(?: and Labrador)?|Nova Scotia|Ontario|Prince Edward Island|Quebec|Québec|Saskatchewan|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)$`,
+);
+
+/** Whether the text names a school: "University of Calgary", not "Computer Science". */
+export function namesSchool(text: string): boolean {
+  return SCHOOL_WORDS.test(text) && !DEGREE_WORDS.test(text);
+}
+
+/** "University of Calgary, Alberta": the school and the place written after it, when there is one. */
+export function schoolAndRegion(text: string): [string, string | undefined] {
+  const region = text.trim().match(SCHOOL_REGION);
+  return region && SCHOOL_WORDS.test(region[1]) ? [region[1], region[2]] : [text.trim(), undefined];
+}
+
+/** Splits on commas outside brackets: "BSc (Hons, Co-op), Computer Science, UBC". */
+function commaParts(text: string): string[] {
+  const out = [""];
+  let depth = 0;
+  for (const c of text) {
+    if (c === "(") depth++;
+    if (c === ")") depth = Math.max(0, depth - 1);
+    if (c === "," && depth === 0) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.map((p) => p.trim()).filter(Boolean);
+}
+
+/**
+ * Splits a degree from its major: "Bachelor of Science in Computer Science", "BA (Mod), Computer
+ * Science" or "B.S. Computer Science". Gives back an empty major when there's none to find.
+ */
+export function degreeAndMajor(text: string): [string, string] {
+  const subject = (s: string) => !!s && !DEGREE_WORDS.test(s) && !SCHOOL_WORDS.test(s) && !/\bhono(u)?rs?\b/i.test(s);
+  for (const re of [/^(.+?)\s+in\s+(.+)$/, /^(.+?),\s+(.+)$/]) {
+    const m = text.match(re);
+    if (m && DEGREE_WORDS.test(m[1]) && subject(m[2])) return [m[1].trim(), m[2].trim()];
+  }
+  const abbr = text.match(DEGREE_ABBR);
+  if (abbr) {
+    const rest = text.slice(abbr[0].length).trim();
+    if (/^[A-Z][\w&' -]*$/.test(rest) && subject(rest)) return [abbr[1], rest];
+  }
+  return [text, ""];
+}
+
 function educationFrom(e: Entry): Item | null {
-  const head = parseHead(e.head.map((l) => l.text));
+  const details = educationDetails(e);
+  const head = parseHead(e.head.filter((l) => !details.includes(l)).map((l) => l.text));
   let [degree, school] = ["", ""];
   const extra: string[] = [];
   const parts = [...head.parts];
   if (parts.length === 1) {
-    const split = splitOne(parts[0]);
+    // "Bachelor of Science, Computer Science, University of Calgary": all three, not two.
+    const commas = commaParts(parts[0]);
+    const split = commas.length >= 3 && commas.some((p) => SCHOOL_WORDS.test(p)) ? commas : splitOne(parts[0]);
     if (split) parts.splice(0, 1, ...split);
   }
-  if (parts.length >= 2) {
+  let major = "";
+  const schoolAt = parts.findIndex((p) => SCHOOL_WORDS.test(p) && !DEGREE_WORDS.test(p));
+  const degreeAt = parts.findIndex((p, i) => i !== schoolAt && DEGREE_WORDS.test(p));
+  if (parts.length >= 3 && schoolAt >= 0 && degreeAt >= 0) {
+    // "Bachelor of Science, Computer Science, University of Calgary": a short part right after the
+    // degree is its major.
+    [degree, school] = [parts[degreeAt], parts[schoolAt]];
+    const next = parts[degreeAt + 1];
+    if (degreeAt + 1 !== schoolAt && next && next.split(/\s+/).length <= 5 && !DEGREE_WORDS.test(next)) major = next;
+    // A campus after the school is part of its name: "University of California, Berkeley".
+    const campus = parts[schoolAt + 1];
+    const joined = campus && campus !== major && BARE_CITY.test(campus) ? campus : "";
+    if (joined) school = `${school}, ${joined}`;
+    extra.push(...parts.filter((p, i) => i !== schoolAt && i !== degreeAt && p !== major && p !== joined));
+  } else if (parts.length >= 2) {
     [degree, school] = roleAndOrg(parts[0], parts[1], DEGREE_WORDS, SCHOOL_WORDS);
     extra.push(...parts.slice(2));
   } else if (parts.length === 1) {
@@ -511,15 +637,19 @@ function educationFrom(e: Entry): Item | null {
     else degree = parts[0];
   }
   if (!degree && !school) return null;
+  if (degree && !major) [degree, major] = degreeAndMajor(degree);
+  let location = head.location;
+  if (!location) [school, location] = schoolAndRegion(school);
   return {
     ...base(),
     kind: "education",
     degree: degree || school,
+    ...(major && { major }),
     school: degree ? school : "",
-    location: head.location,
+    location,
     start: head.dates?.start,
     end: head.dates ? (head.dates.start ? head.dates.end : head.dates.end) : undefined,
-    bullets: bullets([...extra, ...e.bullets]),
+    bullets: bullets([...extra, ...details.flatMap((l) => l.text.split(/\s+·\s+/)), ...e.bullets]),
   } as Item;
 }
 

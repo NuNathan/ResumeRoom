@@ -77,12 +77,19 @@ export function IconButton({
 
 /* ---------------------------------------------------------------- Logo */
 
+/** The app's mark. app/icon.svg, app/favicon.ico and app/apple-icon.png are drawn from the same shapes. */
 export function LogoMark({ className = "size-7" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
-      <rect x="1" y="1" width="26" height="26" rx="3" fill="#fff" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M5 11.2c5-.6 12-.4 18.4-.6l.2 5.6c-6 .5-13 .6-18.8.4z" fill="var(--color-hl)" />
-      <path d="M7 7.5h14M7 13.5h12M7 19.5h9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="var(--color-ink)" />
+      <g transform="translate(16 16) scale(1.18) translate(-16 -16)">
+        <path d="M8.5 5.5h10.5l4.5 4.5v16.5h-15z" fill="#fff" />
+        <path d="M19 5.5v4.5h4.5" fill="#c9cde0" />
+        <path d="M11 11.2h6" stroke="var(--color-ink)" strokeWidth="2" strokeLinecap="round" />
+        <path d="M10.2 14.6c3.6-.3 8-.3 11.8-.2l.1 4.2c-4 .3-8.2.3-12 .2z" fill="var(--color-hl)" />
+        <path d="M11 16.5h10" stroke="var(--color-ink)" strokeWidth="2" strokeLinecap="round" />
+        <path d="M11 21.8h7" stroke="var(--color-ink)" strokeWidth="2" strokeLinecap="round" />
+      </g>
     </svg>
   );
 }
@@ -91,7 +98,7 @@ export function Logo({ className }: { className?: string }) {
   return (
     <span className={cx("inline-flex items-center gap-2 text-ink", className)}>
       <LogoMark />
-      <span className="display-semi text-lg leading-none">Longlist</span>
+      <span className="display-semi whitespace-nowrap text-lg leading-none">Resume Room</span>
     </span>
   );
 }
@@ -409,6 +416,43 @@ export function Field({
           {error || hint}
         </p>
       )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- Segmented */
+
+/** A row of choices, one picked, like a radio group. */
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
+      <span className="text-ink-2">{label}</span>
+      <div className="inline-flex rounded-control bg-desk-2 p-0.5">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            role="radio"
+            aria-checked={value === o.value}
+            onClick={() => onChange(o.value)}
+            className={cx(
+              "rounded-[4px] px-2.5 py-1 font-semibold transition-colors",
+              value === o.value ? "bg-sheet text-ink shadow-sm" : "text-ink-2 hover:text-ink",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

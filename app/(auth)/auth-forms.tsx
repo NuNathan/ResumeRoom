@@ -63,7 +63,7 @@ export function SignInForm() {
     <>
       <h1 className="display text-4xl">Sign in</h1>
       <p className="mt-3 text-ink-2">
-        New to Longlist?{" "}
+        New to Resume Room?{" "}
         <Link href="/create-account" className="font-semibold text-pen underline-offset-4 hover:underline">
           Create an account
         </Link>

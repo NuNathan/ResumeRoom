@@ -2,12 +2,13 @@
 
 import type { Composed } from "./compose";
 import type { LetterDoc } from "./letter";
+import type { SheetSize } from "./size";
 import type { Paper, Template } from "./types";
 
 /** Builds the PDF in the browser and saves it. The PDF library loads only when needed. */
-export async function downloadResumePdf(doc: Composed, template: Template, paper: Paper, filename: string) {
+export async function downloadResumePdf(doc: Composed, template: Template, paper: Paper, size: SheetSize | undefined, filename: string) {
   const [{ pdf }, { ResumePdf }] = await Promise.all([import("@react-pdf/renderer"), import("@/components/resume-pdf")]);
-  save(await pdf(<ResumePdf doc={doc} template={template} paper={paper} />).toBlob(), filename);
+  save(await pdf(<ResumePdf doc={doc} template={template} paper={paper} size={size} />).toBlob(), filename);
 }
 
 export async function downloadLetterPdf(letter: LetterDoc, template: Template, paper: Paper, filename: string) {

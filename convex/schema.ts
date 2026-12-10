@@ -6,8 +6,18 @@ import {
   educationData,
   experienceData,
   linkData,
+  hideContact,
+  maxPages,
+  sheetSize,
   paper,
+  aiCallLog,
+  aiLive,
+  aiRun,
+  aiStep,
+  aiUsage,
+  companyResearch,
   coverLetter,
+  jobSummary,
   pickedBy,
   projectData,
   sections,
@@ -73,11 +83,60 @@ export default defineSchema({
     target,
     template,
     paper,
+    maxPages,
     sections,
+    hideContact,
+    /** Its text, spacing and margins. Missing: the style's own. */
+    size: v.optional(sheetSize),
+    /** Whether the page sets its size to fill its pages. Missing: it does. */
+    autoFit: v.optional(v.boolean()),
+    /** The cover letter's style. Missing: the resume's. */
+    letterTemplate: v.optional(template),
     /** The cover letter for this application. */
     letter: v.optional(coverLetter),
+    /** The job post agent's summary of the post. */
+    jobSummary: v.optional(jobSummary),
+    /** The company research agent's findings. */
+    companyResearch: v.optional(companyResearch),
+    /** The latest AI run, so its progress shows on every open tab. */
+    ai: v.optional(aiRun),
     updatedAt: v.number(),
   }).index("by_userId_and_updatedAt", ["userId", "updatedAt"]),
+
+  /**
+   * What a running AI run has so far, one row per resume. It changes several times a second,
+   * so it's kept off the resume, whose every change reloads the resume list.
+   */
+  aiLive: defineTable({ resumeId: v.id("resumes"), ...aiLive }).index("by_resumeId", ["resumeId"]),
+
+  /**
+   * A log of AI runs, for seeing what each one cost. One row per run, with totals kept up
+   * to date as its calls are logged; the resume it ran on holds what it found.
+   */
+  aiRunLogs: defineTable({
+    userId: v.id("users"),
+    resumeId: v.id("resumes"),
+    run: v.string(),
+    task: v.union(v.literal("job"), v.literal("tailor"), v.literal("letter")),
+    plan: v.array(aiStep),
+    /** The job as it stood when the run started. */
+    job: v.object({ role: v.string(), company: v.string(), url: v.optional(v.string()), pasted: v.boolean() }),
+    status: v.union(v.literal("running"), v.literal("done"), v.literal("error"), v.literal("stopped")),
+    error: v.optional(v.string()),
+    /** Why the letter written alongside the picks didn't come. */
+    letterError: v.optional(v.string()),
+    startedAt: v.number(),
+    endedAt: v.optional(v.number()),
+    durationMs: v.optional(v.number()),
+    calls: v.number(),
+    ...aiUsage,
+  })
+    .index("by_run", ["run"])
+    .index("by_userId", ["userId"])
+    .index("by_resumeId", ["resumeId"]),
+
+  /** One row per call to a model, linked to its run by `run`. */
+  aiCallLogs: defineTable(aiCallLog).index("by_run", ["run"]),
 
   /** One row per item on a resume. */
   picks: defineTable({
@@ -87,6 +146,8 @@ export default defineSchema({
     by: pickedBy,
     /** Picked bullet ids, in item order. Missing means every bullet, including ones added later. */
     bullets: v.optional(v.array(v.id("bullets"))),
+    /** Lines under an AI pick that you added yourself. They stay through later AI runs. */
+    yours: v.optional(v.array(v.id("bullets"))),
     /** Why AI picked it. */
     reason: v.optional(v.string()),
   })

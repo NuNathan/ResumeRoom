@@ -1,5 +1,5 @@
 import { KINDS, sectionOrder } from "./kinds";
-import { formatMonth, formatRange, stripProtocol } from "./format";
+import { degreeTitle, formatMonth, formatRange, stripProtocol } from "./format";
 import type { AppState, Item, Resume } from "./types";
 
 export type Entry = {
@@ -9,6 +9,8 @@ export type Entry = {
   meta?: string;
   date?: string;
   bullets: string[];
+  /** A plain line under the title instead of bullets: an education's coursework or honors. */
+  details?: string;
 };
 
 export type Section =
@@ -45,15 +47,21 @@ function toEntry(item: Item, bulletIds?: string[]): Entry | null {
         date: formatRange(item.start, item.end),
         bullets: pickBullets(item.bullets),
       };
-    case "education":
+    case "education": {
+      // Not bullets: a school with bullet points under it looks like a job. Its lines go on
+      // one plain line, leaving out any that only repeat the school, degree or major.
+      const same = (a: string, b: string) => a.trim().toLowerCase().replace(/[.,]$/, "") === b.trim().toLowerCase();
+      const lines = pickBullets(item.bullets).filter((t) => t.trim() && !same(t, item.school) && !same(t, item.degree) && !same(t, item.major ?? ""));
       return {
         id: item.id,
-        primary: item.degree,
+        primary: degreeTitle(item),
         secondary: item.school,
         meta: item.location,
         date: formatRange(item.start, item.end),
-        bullets: pickBullets(item.bullets),
+        bullets: [],
+        ...(lines.length > 0 && { details: lines.join(" · ") }),
       };
+    }
     case "certification":
       return { id: item.id, primary: item.name, secondary: item.issuer, date: formatMonth(item.date), bullets: [] };
     case "achievement":
@@ -78,15 +86,20 @@ export const recency = (e: Item) => {
   return "";
 };
 
-/** Email, phone and the links a resume picks: the contact line under your name. */
-export function contactLine(state: Pick<AppState, "profile" | "items">, resume: Pick<Resume, "picks">): string[] {
+/** Email and phone, unless the resume leaves them off, and the links it picks: the contact line under your name. */
+export function contactLine(
+  state: Pick<AppState, "profile" | "items">,
+  resume: Pick<Resume, "picks" | "hideContact">,
+): string[] {
+  const hide = new Set(resume.hideContact);
   const links = state.items.flatMap((i) => (i.kind === "link" && resume.picks[i.id] ? [stripProtocol(i.url)] : []));
-  return [state.profile.email, state.profile.phone, ...links].filter((c): c is string => !!c);
+  const own = (["email", "phone"] as const).flatMap((f) => (hide.has(f) ? [] : [state.profile[f].trim()]));
+  return [...own, ...links].filter((c) => !!c);
 }
 
 export function compose(
   state: Pick<AppState, "profile" | "items">,
-  resume: Pick<Resume, "picks" | "sections">,
+  resume: Pick<Resume, "picks" | "sections" | "hideContact">,
 ): Composed {
   const { profile, items } = state;
   const picked = items.filter((i) => resume.picks[i.id]);

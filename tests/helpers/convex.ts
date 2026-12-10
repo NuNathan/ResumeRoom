@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { registerCore, sessionIdentity } from "@convex-dev/auth/test";
 import { registerEmail, registerResendStub, sentEmails } from "@convex-dev/auth/components/email/test";
 import { registerPassword } from "@convex-dev/auth/components/password/test";
+import rateLimiter from "@convex-dev/rate-limiter/test";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import schema from "@/convex/schema";
@@ -21,6 +22,7 @@ export function backend() {
   registerEmail(t, "authEmail");
   registerPassword(t, "authPassword");
   registerResendStub(t, "resend");
+  rateLimiter.register(t, "rateLimiter");
   return t;
 }
 

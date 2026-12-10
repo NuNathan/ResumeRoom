@@ -13,7 +13,7 @@ describe("signing up", () => {
     const mail = await sentEmails(t);
     expect(mail).toHaveLength(1);
     expect(mail[0].to).toEqual(["new@example.com"]);
-    expect(mail[0].from).toBe("Longlist <auth@example.com>");
+    expect(mail[0].from).toBe("Resume Room <auth@example.com>");
     expect(`${mail[0].html ?? ""} ${mail[0].text ?? ""}`).toContain("http://localhost:3000/validate-email?");
   });
 

@@ -185,10 +185,36 @@ EDUCATION
 University of Texas at Austin
 Bachelor of Fine Arts in Design, 2018
 M.S. Statistics, Stanford University, 2021`);
-    expect(ofKind(items, "education").map((e) => [e.degree, e.school, e.end])).toEqual([
-      ["Bachelor of Fine Arts in Design", "University of Texas at Austin", "2018"],
-      ["M.S. Statistics", "Stanford University", "2021"],
+    expect(ofKind(items, "education").map((e) => [e.degree, e.major, e.school, e.end])).toEqual([
+      ["Bachelor of Fine Arts", "Design", "University of Texas at Austin", "2018"],
+      ["M.S.", "Statistics", "Stanford University", "2021"],
     ]);
+  });
+
+  test.each([
+    // The major on its own after a comma, the school on the next line with its province written out.
+    [
+      "Bachelor of Science (First Class Honours), Computer Science\nUniversity of Calgary, Alberta  Sep 2022 – Jun 2026",
+      ["Bachelor of Science (First Class Honours)", "Computer Science", "University of Calgary", "Alberta", "2022-09", "2026-06"],
+    ],
+    [
+      "Bachelor of Science (First Class Honours), Computer Science, University of Calgary  2022 – 2026",
+      ["Bachelor of Science (First Class Honours)", "Computer Science", "University of Calgary", undefined, "2022", "2026"],
+    ],
+    ["University of Calgary\nB.S. Computer Science, 2026", ["B.S.", "Computer Science", "University of Calgary", undefined, undefined, "2026"]],
+    ["BSc (Hons) Computer Science, University of Calgary, 2026", ["BSc (Hons)", "Computer Science", "University of Calgary", undefined, undefined, "2026"]],
+    ["MBA, Wharton School, 2020", ["MBA", undefined, "Wharton School", undefined, undefined, "2020"]],
+    // A campus is part of the school's name, not a place to move out.
+    ["B.A. in History, University of California, Berkeley, 2019", ["B.A.", "History", "University of California, Berkeley", undefined, undefined, "2019"]],
+  ])("the degree, its major and the school: %j", (text, want) => {
+    const [e] = ofKind(parse(`EDUCATION\n${text}`).items, "education");
+    expect([e.degree, e.major, e.school, e.location, e.start, e.end]).toEqual(want);
+    expect(lines(e)).toEqual([]);
+  });
+
+  test("the degree's lines stay lines", () => {
+    const [e] = ofKind(parse(`EDUCATION\nBachelor of Science in Computer Science, University of Calgary, 2026\nDean's List · Capstone: compilers`).items, "education");
+    expect([e.degree, e.major, lines(e)]).toEqual(["Bachelor of Science", "Computer Science", ["Dean's List", "Capstone: compilers"]]);
   });
 
   test("skills: grouped by label, split on separators but not inside brackets, de-duplicated", () => {

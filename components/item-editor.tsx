@@ -43,7 +43,8 @@ const FIELDS: Record<ItemKind, FieldDef[]> = {
     { key: "end", label: "Ended", type: "month", half: true },
   ],
   education: [
-    { key: "degree", label: "Degree or program", required: true, placeholder: "B.S. Computer Science" },
+    { key: "degree", label: "Degree or program", required: true, half: true, placeholder: "Bachelor of Science" },
+    { key: "major", label: "Major", half: true, placeholder: "Computer Science", hint: "Optional. Prints after the degree: “Bachelor of Science in Computer Science”." },
     { key: "school", label: "School", required: true, half: true },
     { key: "location", label: "Location", half: true },
     { key: "start", label: "Started", type: "month", half: true },
@@ -87,7 +88,7 @@ export function blankItem(kind: ItemKind): Item {
     case "project":
       return { ...base, kind, name: "", subtitle: "", url: "", start: "", end: "", bullets: [] };
     case "education":
-      return { ...base, kind, school: "", degree: "", location: "", start: "", end: "", bullets: [] };
+      return { ...base, kind, school: "", degree: "", major: "", location: "", start: "", end: "", bullets: [] };
     case "skill":
       return { ...base, kind, name: "", group: "Tools" };
     case "link":

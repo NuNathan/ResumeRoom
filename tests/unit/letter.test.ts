@@ -34,6 +34,11 @@ describe("composeLetter", () => {
     expect(doc.contact).toEqual(["alex@example.com", "555-0100"]);
   });
 
+  test("the letter hides the same contact details as its resume", () => {
+    const doc = composeLetter({ profile: profile(), items: [] }, resumeOf([], { letter: letter(), hideContact: ["email"] }), DAY);
+    expect(doc.contact).toEqual(["555-0100"]);
+  });
+
   test("blank lines in To are dropped, and no letter composes to an empty page", () => {
     expect(composeLetter({ profile: profile(), items: [] }, resumeOf([], { letter: letter({ to: "\n Acme \n\n" }) }), DAY).to).toEqual(["Acme"]);
     const empty = composeLetter({ profile: profile(), items: [] }, resumeOf([]), DAY);

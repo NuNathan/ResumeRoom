@@ -37,6 +37,19 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/**
+ * An education's title: "Bachelor of Science in Computer Science", or just the degree without a
+ * major. A note in brackets after the degree goes last: "Bachelor of Science in Computer Science
+ * (First Class Honours)", not "Bachelor of Science (First Class Honours) in Computer Science".
+ */
+export function degreeTitle(item: { degree: string; major?: string }): string {
+  const [degree, major] = [item.degree.trim(), item.major?.trim() ?? ""];
+  if (!major) return degree;
+  if (!degree) return major;
+  const note = degree.match(/^(.+?)\s*(\([^()]*\))$/);
+  return note ? `${note[1]} in ${major} ${note[2]}` : `${degree} in ${major}`;
+}
+
 export function stripProtocol(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
@@ -44,3 +57,28 @@ export function stripProtocol(url: string): string {
 export function uid(prefix = "x"): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
+
+const WORK_MODE = /^(?:fully\s+|100%\s+)?(remote|hybrid|on[\s-]?site|in[\s-]?office)(.*)$/i;
+const MODE_LABELS: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site", inoffice: "In office" };
+
+/**
+ * How a job is worked, when that's all a text says: "remote", "Fully Remote", "onsite (Toronto)".
+ * Tidied to "Remote", "On-site (Toronto)". Null for anything else, like a sentence that starts
+ * with "Remote".
+ */
+export function workMode(text: string): string | null {
+  const m = text.trim().replace(/\.$/, "").match(WORK_MODE);
+  if (!m) return null;
+  const rest = m[2].trim();
+  if (rest && (!/^[(\-–—,:]/.test(rest) || rest.length > 40)) return null;
+  return [MODE_LABELS[m[1].toLowerCase().replace(/[\s-]/g, "")], rest].filter(Boolean).join(" ");
+}
+
+/** A job's location with how it's worked added at the end: "Toronto, ON · Remote". */
+export function addWorkMode(location: string | undefined, mode: string): string {
+  const place = location?.trim();
+  if (!place) return mode;
+  if (place.toLowerCase().includes(mode.split(" ")[0].toLowerCase())) return place;
+  return `${place} · ${mode}`;
+}
+

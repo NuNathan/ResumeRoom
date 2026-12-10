@@ -43,6 +43,14 @@ describe("saving an item", () => {
     expect((await resume(a, resumeId)).picks[id].bullets).toEqual([b1]);
   });
 
+  test("an education keeps its major", async () => {
+    const { alice: a } = await alice();
+    const data = { kind: "education" as const, tags: [], degree: "Bachelor of Science", major: "Computer Science", school: "University of Calgary" };
+    await a.mutation(api.items.save, { data, bullets: [] });
+    const [item] = await items(a);
+    expect(item).toMatchObject(data);
+  });
+
   test("clearing an optional field removes it", async () => {
     const { alice: a } = await alice();
     const { id, bullets } = await addJob(a, ["x"], { location: "Remote" });
@@ -149,6 +157,17 @@ describe("delete and undo", () => {
 
     expect((await resume(a, everyLine)).picks[back]).toEqual({ by: "you" });
     expect((await resume(a, someLines)).picks[back]).toEqual({ by: "you", bullets: [lines[0], lines[2]] });
+  });
+
+  test("undo keeps which lines under an AI pick were yours", async () => {
+    const { alice: a } = await alice();
+    const { id, bullets } = await addJob(a, ["one", "two", "three"]);
+    const r = await newResume(a);
+    await a.mutation(api.resumes.setPicks, { id: r, picks: [{ itemId: id, by: "ai", bullets: [bullets[0], bullets[2]], yours: [bullets[2]] }] });
+    const removed = await a.mutation(api.items.remove, { id });
+    const back = await a.mutation(api.items.restore, { removed });
+    const lines = await bulletIds(a, back);
+    expect((await resume(a, r)).picks[back]).toEqual({ by: "ai", bullets: [lines[0], lines[2]], yours: [lines[2]] });
   });
 
   test("undo skips resumes deleted in the meantime", async () => {

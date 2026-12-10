@@ -18,7 +18,7 @@ beforeAll(() => {
 const SHOWN: Record<string, string[]> = {
   experience: ["role", "org", "location", "start", "end"],
   volunteering: ["role", "org", "location", "start", "end"],
-  education: ["degree", "school", "location", "start", "end"],
+  education: ["degree", "major", "school", "location", "start", "end"],
   project: ["name", "subtitle", "start"],
   skill: ["name", "group"],
   certification: ["name", "issuer", "date"],
@@ -90,7 +90,7 @@ describe("resumes from other tools", () => {
         bullets: ["Ran 30+ webinars a year with an average of 600 attendees", "Rebuilt the partner newsletter, lifting click rate from 2% to 6%"],
       },
     ]);
-    expect(items.filter((i) => i.kind === "education").map((i) => itemTitle(i))).toEqual(["MSc Marketing, University of Leeds", "BA English Literature, University of York"]);
+    expect(items.filter((i) => i.kind === "education").map((i) => itemTitle(i))).toEqual(["MSc in Marketing, University of Leeds", "BA in English Literature, University of York"]);
     expect(items.filter((i) => i.kind === "skill")).toHaveLength(9);
     expect(items.find((i) => i.kind === "volunteering")).toMatchObject({ role: "Trustee", org: "Code Club Lambeth", start: "2019", end: null });
     expect(items.find((i) => i.kind === "summary")).toMatchObject({ text: expect.stringMatching(/^Marketing manager with eight years/) });
@@ -128,7 +128,7 @@ describe("resumes from other tools", () => {
       ["Certified Emergency Nurse (CEN)", "BCEN", "2018"],
       ["ACLS", "American Heart Association", "2023"],
     ]);
-    expect(items.find((i) => i.kind === "education")).toMatchObject({ degree: "Bachelor of Science in Nursing", school: "University of Colorado", end: "2014" });
+    expect(items.find((i) => i.kind === "education")).toMatchObject({ degree: "Bachelor of Science", major: "Nursing", school: "University of Colorado", end: "2014" });
   });
 
   test("a resume over two pages loses its page numbers, not its jobs", async () => {

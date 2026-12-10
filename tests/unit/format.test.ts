@@ -1,6 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { formatMonth, formatRange, plural, relativeTime, stripProtocol, uid } from "@/lib/format";
+import { addWorkMode, degreeTitle, formatMonth, formatRange, plural, relativeTime, stripProtocol, uid, workMode } from "@/lib/format";
 import { pdfFilename } from "@/lib/download";
+
+describe("degreeTitle", () => {
+  test.each([
+    [{ degree: "Bachelor of Science", major: "Computer Science" }, "Bachelor of Science in Computer Science"],
+    [{ degree: "B.S. Computer Science" }, "B.S. Computer Science"],
+    [{ degree: "MBA", major: " " }, "MBA"],
+    [{ degree: "", major: "Computer Science" }, "Computer Science"],
+    // A note in brackets goes after the major.
+    [{ degree: "Bachelor of Science (First Class Honours)", major: "Computer Science" }, "Bachelor of Science in Computer Science (First Class Honours)"],
+    [{ degree: "BSc (Hons)", major: "Physics" }, "BSc in Physics (Hons)"],
+  ])("%j reads %j", (item, want) => {
+    expect(degreeTitle(item)).toBe(want);
+  });
+});
 
 describe("formatMonth", () => {
   test.each([
@@ -68,4 +82,26 @@ describe("pdfFilename", () => {
     ["", "", "resume.pdf"],
     ["  --  ", "!!!", "resume.pdf"],
   ])("%j + %j → %s", (name, title, out) => expect(pdfFilename(name, title)).toBe(out));
+});
+
+describe("how a job is worked", () => {
+  test("remote, hybrid and on-site in any case, tidied", () => {
+    expect(workMode("remote")).toBe("Remote");
+    expect(workMode(" Fully Remote. ")).toBe("Remote");
+    expect(workMode("HYBRID")).toBe("Hybrid");
+    expect(workMode("onsite")).toBe("On-site");
+    expect(workMode("remote (Canada)")).toBe("Remote (Canada)");
+  });
+
+  test("not a line that only starts with the word", () => {
+    expect(workMode("Remote team of 12 engineers across three time zones")).toBeNull();
+    expect(workMode("Led remote onboarding")).toBeNull();
+    expect(workMode("Toronto, ON")).toBeNull();
+  });
+
+  test("goes after the place, once", () => {
+    expect(addWorkMode(undefined, "Remote")).toBe("Remote");
+    expect(addWorkMode("Toronto, ON", "Remote")).toBe("Toronto, ON · Remote");
+    expect(addWorkMode("Remote (US)", "Remote")).toBe("Remote (US)");
+  });
 });

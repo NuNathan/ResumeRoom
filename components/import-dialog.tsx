@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Check, FileUp, LoaderCircle } from "lucide-react";
 import { KINDS, LIBRARY_ORDER, itemTitle } from "@/lib/kinds";
 import { addItems, errorMessage, updateProfile, useApp } from "@/lib/store";
-import { formatRange, plural, uid } from "@/lib/format";
+import { degreeTitle, formatRange, plural, uid } from "@/lib/format";
 import type { Contact, Line } from "@/lib/import/parse";
 import type { Item, Profile } from "@/lib/types";
 import { Button, Dialog, IconButton, cx, toast } from "./ui";
@@ -447,7 +447,7 @@ function Title({ item }: { item: Item }) {
     item.kind === "experience" || item.kind === "volunteering"
       ? [item.role, item.org]
       : item.kind === "education"
-        ? [item.degree, item.school]
+        ? [degreeTitle(item), item.school]
         : null;
   if (!pair) return <span className="block font-medium">{itemTitle(item)}</span>;
   return (

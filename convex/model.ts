@@ -80,10 +80,13 @@ async function validatePicks(ctx: MutationCtx, userId: Id<"users">, picks: Picks
   for (const p of picks) byItem.set(p.itemId, p);
   for (const p of byItem.values()) {
     await getOwned(ctx, userId, "items", p.itemId);
-    if (p.bullets) {
+    if (p.bullets || p.yours) {
       const own = new Set((await itemBullets(ctx, p.itemId)).map((b) => b._id));
-      if (p.bullets.some((b) => !own.has(b))) throw new ConvexError("A picked line isn't part of its item.");
+      if ([...(p.bullets ?? []), ...(p.yours ?? [])].some((b) => !own.has(b))) throw new ConvexError("A picked line isn't part of its item.");
     }
+    // Your lines are only marked under an AI pick, and only while they're picked.
+    const yours = p.by === "ai" ? p.yours?.filter((b) => !p.bullets || p.bullets.includes(b)) : undefined;
+    byItem.set(p.itemId, { ...p, yours: yours?.length ? yours : undefined });
   }
   return byItem;
 }
@@ -105,9 +108,10 @@ export async function writePicks(ctx: MutationCtx, userId: Id<"users">, resumeId
     if (
       row.by !== want.by ||
       row.reason !== want.reason ||
-      JSON.stringify(row.bullets) !== JSON.stringify(want.bullets)
+      JSON.stringify(row.bullets) !== JSON.stringify(want.bullets) ||
+      JSON.stringify(row.yours) !== JSON.stringify(want.yours)
     ) {
-      await ctx.db.patch("picks", row._id, { by: want.by, reason: want.reason, bullets: want.bullets });
+      await ctx.db.patch("picks", row._id, { by: want.by, reason: want.reason, bullets: want.bullets, yours: want.yours });
     }
   }
   for (const p of next.values()) {
@@ -117,9 +121,16 @@ export async function writePicks(ctx: MutationCtx, userId: Id<"users">, resumeId
       itemId: p.itemId,
       by: p.by,
       bullets: p.bullets,
+      yours: p.yours,
       reason: p.reason,
     });
   }
+}
+
+/** Drop what an AI run streamed for this resume: the run ended, or another took its place. */
+export async function clearLive(ctx: MutationCtx, resumeId: Id<"resumes">) {
+  for await (const row of ctx.db.query("aiLive").withIndex("by_resumeId", (q) => q.eq("resumeId", resumeId)))
+    await ctx.db.delete("aiLive", row._id);
 }
 
 export async function resumePicks(ctx: QueryCtx | MutationCtx, resumeId: Id<"resumes">) {

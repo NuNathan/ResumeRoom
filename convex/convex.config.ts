@@ -4,6 +4,7 @@ import auth from "@convex-dev/auth/convex.config.js";
 import authEmail from "@convex-dev/auth/components/email/convex.config.js";
 import authPassword from "@convex-dev/auth/components/password/convex.config.js";
 import resend from "@convex-dev/resend/convex.config.js";
+import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
 
 const app = defineApp({
   env: {
@@ -17,6 +18,16 @@ const app = defineApp({
     SENDER_NAME: v.optional(v.string()),
     /** Where the frontend is served. Emailed links point here. */
     SITE_URL: v.optional(v.string()),
+    /**
+     * Gemini, for the agents that read the job post at its link and research the company.
+     * Without it, AI works from the pasted job post only.
+     */
+    GEMINI_API_KEY: v.optional(v.string()),
+    /**
+     * Claude, for choosing what goes on a resume (Haiku) and writing cover letters (Sonnet).
+     * Without it, "Let AI choose" falls back to keyword matching in the browser and AI letters are off.
+     */
+    ANTHROPIC_API_KEY: v.optional(v.string()),
   },
 });
 
@@ -24,5 +35,6 @@ app.use(auth);
 app.use(authEmail);
 app.use(authPassword);
 app.use(resend);
+app.use(rateLimiter);
 
 export default app;

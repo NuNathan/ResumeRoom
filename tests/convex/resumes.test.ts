@@ -46,6 +46,10 @@ describe("changing settings", () => {
     ["title", { title: "Renamed" }],
     ["target", { target: { role: "Designer", company: "Globex", posting: "Figma" } }],
     ["section order", { sections: ["project" as const, "skill" as const] }],
+    ["hidden contact details", { hideContact: ["phone" as const] }],
+    ["cover letter style", { letterTemplate: "compact" as const }],
+    ["size", { size: { font: 0.95, spacing: 1.1, margin: 0.8 } }],
+    ["page fitting", { autoFit: false }],
     ["cover letter", { letter: { to: "Acme", greeting: "Dear team,", body: "Hello.", closing: "Best," } }],
   ])("changing only the %s leaves everything else as it was", async (_, patch) => {
     const { alice: a } = await alice();
@@ -243,6 +247,29 @@ describe("picks", () => {
   });
 });
 
+describe("contact details", () => {
+  test("a resume shows them all until it hides some, and can show them again", async () => {
+    const { alice: a } = await alice();
+    const id = await newResume(a);
+    expect((await resume(a, id)).hideContact).toBeUndefined();
+    await a.mutation(api.resumes.update, { id, hideContact: ["email", "phone", "email"] });
+    expect((await resume(a, id)).hideContact).toEqual(["email", "phone"]);
+    await a.mutation(api.resumes.update, { id, hideContact: [] });
+    expect((await resume(a, id)).hideContact).toEqual([]);
+  });
+
+  test("a new resume can start with some hidden, and copies and undo keep them hidden", async () => {
+    const { alice: a } = await alice();
+    const id = await a.mutation(api.resumes.create, { title: "Private", target: noTarget, hideContact: ["phone"] });
+    expect((await resume(a, id)).hideContact).toEqual(["phone"]);
+    const copy = await a.mutation(api.resumes.duplicate, { id });
+    expect((await resume(a, copy)).hideContact).toEqual(["phone"]);
+    const removed = await a.mutation(api.resumes.remove, { id });
+    const back = await a.mutation(api.resumes.restore, { removed });
+    expect((await resume(a, back)).hideContact).toEqual(["phone"]);
+  });
+});
+
 describe("duplicate, delete and undo", () => {
   test("a copy has the same settings and picks, and changing it leaves the original alone", async () => {
     const { alice: a } = await alice();
@@ -351,3 +378,72 @@ test("noTarget helper matches an empty target", () => {
 });
 
 export type { Id };
+
+describe("size", () => {
+  test("is kept within what can be set by hand", async () => {
+    const { alice: a } = await alice();
+    const id = await newResume(a);
+    expect((await resume(a, id)).size).toBeUndefined();
+    await a.mutation(api.resumes.update, { id, size: { font: 3, spacing: 0, margin: 0.1234 } });
+    expect((await resume(a, id)).size).toEqual({ font: 1.15, spacing: 1, margin: 0.5 });
+  });
+
+  test("saving only a fitted size doesn't move the resume up the list", async () => {
+    const { alice: a } = await alice();
+    const id = await newResume(a);
+    const before = (await resume(a, id)).updatedAt;
+    await new Promise((r) => setTimeout(r, 5));
+    await a.mutation(api.resumes.update, { id, size: { font: 0.97, spacing: 0.95, margin: 0.9 } });
+    expect((await resume(a, id)).updatedAt).toBe(before);
+    await a.mutation(api.resumes.update, { id, size: { font: 1, spacing: 1, margin: 1 }, autoFit: false });
+    expect((await resume(a, id)).updatedAt).toBeGreaterThan(before);
+  });
+
+  test("a new resume can start with one, and copies and undo keep it", async () => {
+    const { alice: a } = await alice();
+    const size = { font: 1.05, spacing: 0.9, margin: 1.2 };
+    const id = await a.mutation(api.resumes.create, { title: "Big", target: noTarget, size, autoFit: false });
+    expect(await resume(a, id)).toMatchObject({ size, autoFit: false });
+    const copy = await a.mutation(api.resumes.duplicate, { id });
+    expect(await resume(a, copy)).toMatchObject({ size, autoFit: false });
+    const removed = await a.mutation(api.resumes.remove, { id });
+    const back = await a.mutation(api.resumes.restore, { removed });
+    expect(await resume(a, back)).toMatchObject({ size, autoFit: false });
+  });
+});
+
+describe("lines you added under an AI pick", () => {
+  test("are saved, copied and kept through delete and undo", async () => {
+    const { alice: a } = await alice();
+    const job = await addJob(a, ["one", "two", "three"]);
+    const pick = { by: "ai" as const, bullets: [job.bullets[0], job.bullets[1]], yours: [job.bullets[1]], reason: "Lead" };
+    const id = await newResume(a);
+    await a.mutation(api.resumes.setPicks, { id, picks: [{ itemId: job.id, ...pick }] });
+    expect((await resume(a, id)).picks[job.id]).toEqual(pick);
+    const copy = await a.mutation(api.resumes.duplicate, { id });
+    expect((await resume(a, copy)).picks[job.id]).toEqual(pick);
+    const removed = await a.mutation(api.resumes.remove, { id });
+    const back = await a.mutation(api.resumes.restore, { removed });
+    expect((await resume(a, back)).picks[job.id]).toEqual(pick);
+  });
+
+  test("only count under an AI pick, while they're picked, and from their own item", async () => {
+    const { alice: a } = await alice();
+    const job = await addJob(a, ["one", "two"]);
+    const other = await addJob(a, ["x"]);
+    const id = await newResume(a);
+    await a.mutation(api.resumes.setPicks, {
+      id,
+      picks: [
+        { itemId: job.id, by: "ai", bullets: [job.bullets[0]], yours: [job.bullets[0], job.bullets[1]] },
+        { itemId: other.id, by: "you", yours: [other.bullets[0]] },
+      ],
+    });
+    const r = await resume(a, id);
+    expect(r.picks[job.id]).toEqual({ by: "ai", bullets: [job.bullets[0]], yours: [job.bullets[0]] });
+    expect(r.picks[other.id]).toEqual({ by: "you" });
+    await expect(
+      a.mutation(api.resumes.setPicks, { id, picks: [{ itemId: job.id, by: "ai", yours: [other.bullets[0]] }] }),
+    ).rejects.toThrow("A picked line isn't part of its item.");
+  });
+});

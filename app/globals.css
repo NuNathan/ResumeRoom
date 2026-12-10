@@ -186,6 +186,36 @@
   --hl-stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 24' preserveAspectRatio='none'%3E%3Cpath d='M2 5C46 3.4 96 5.8 146 4c20-.7 36-.2 52 .8l-.6 13.8c-34 1.4-80 2.2-124 1.8C48 20.2 22 20.8 3 21.4z' fill='%23FF9BC4' fill-opacity='.9'/%3E%3C/svg%3E");
 }
 
+/* An AI pick still coming in: the stroke breathes until the run lands. */
+.hl[data-live="true"][data-on="true"] {
+  animation: hl-live 1.6s ease-in-out infinite;
+}
+@keyframes hl-live {
+  50% {
+    background-size: 100% 62%;
+  }
+}
+
+/* A new paragraph of AI's thinking, and the end of a letter being written. */
+.thinking-in {
+  animation: toast-in 260ms ease-out;
+}
+.writing-caret::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 1px;
+  vertical-align: -0.15em;
+  background: var(--color-hl-ai);
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
 .swatch {
   display: inline-block;
   width: 1.5em;
@@ -308,13 +338,18 @@ textarea.field {
   --body: 9.75pt;
   --lead: 1.36;
   --gap: 11pt;
+  /* Its size (lib/size.ts): text, line spacing and margins as a share of the style's own.
+     resume-pdf.tsx scales the same way. Set inline on each sheet. */
+  --k-font: 1;
+  --k-space: 1;
+  --k-margin: 1;
   width: var(--sheet-w);
   min-height: var(--sheet-h);
-  padding: var(--pad-y) var(--pad-x);
+  padding: calc(var(--pad-y) * var(--k-margin)) calc(var(--pad-x) * var(--k-margin));
   background: #fff;
   color: #1d1d1f;
-  font-size: var(--body);
-  line-height: var(--lead);
+  font-size: calc(var(--body) * var(--k-font));
+  line-height: calc(var(--lead) * var(--k-space));
   font-family: var(--font-resume-serif);
   text-rendering: geometricPrecision;
 }
@@ -334,7 +369,7 @@ textarea.field {
   --lead: 1.32;
 }
 .sheet h1 {
-  font-size: 21pt;
+  font-size: calc(21pt * var(--k-font));
   line-height: 1.1;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -343,16 +378,16 @@ textarea.field {
   text-align: center;
 }
 .sheet[data-template="modern"] h1 {
-  font-size: 22pt;
+  font-size: calc(22pt * var(--k-font));
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 .sheet[data-template="compact"] h1 {
-  font-size: 17pt;
+  font-size: calc(17pt * var(--k-font));
   font-weight: 700;
 }
 .sheet .s-contact {
-  margin-top: 4pt;
+  margin-top: calc(4pt * var(--k-space));
   color: #3b3b40;
   font-size: 0.95em;
 }
@@ -364,19 +399,19 @@ textarea.field {
   color: #9a9aa0;
 }
 .sheet .s-summary {
-  margin-top: var(--gap);
+  margin-top: calc(var(--gap) * var(--k-space));
 }
 .sheet section {
-  margin-top: var(--gap);
+  margin-top: calc(var(--gap) * var(--k-space));
 }
 .sheet h2 {
   font-size: 1.08em;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase; /* conventional for resumes; ATS parsers expect it */
-  padding-bottom: 2pt;
+  padding-bottom: calc(2pt * var(--k-space));
   border-bottom: 0.75pt solid #1d1d1f;
-  margin-bottom: 4pt;
+  margin-bottom: calc(4pt * var(--k-space));
 }
 .sheet[data-template="modern"] h2 {
   text-transform: none;
@@ -389,7 +424,7 @@ textarea.field {
   border-bottom-width: 0.5pt;
 }
 .sheet .s-entry + .s-entry {
-  margin-top: 5pt;
+  margin-top: calc(5pt * var(--k-space));
 }
 .sheet .s-row {
   display: flex;
@@ -408,8 +443,11 @@ textarea.field {
   font-style: italic;
   color: #3b3b40;
 }
+.sheet .s-detail {
+  margin-top: calc(1pt * var(--k-space));
+}
 .sheet ul {
-  margin-top: 1.5pt;
+  margin-top: calc(1.5pt * var(--k-space));
   padding-left: 11pt;
   list-style: disc;
 }
@@ -420,7 +458,7 @@ textarea.field {
   font-size: 0.85em;
 }
 .sheet .s-skills div + div {
-  margin-top: 1pt;
+  margin-top: calc(1pt * var(--k-space));
 }
 .sheet .s-skills b {
   font-weight: 700;

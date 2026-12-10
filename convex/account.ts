@@ -161,6 +161,7 @@ export const loadSample = mutation({
           by: p.by,
           reason: p.reason,
           bullets: p.bullets?.flatMap((b) => (bulletIds.has(b) ? [bulletIds.get(b)!] : [])),
+          yours: p.yours?.flatMap((b) => (bulletIds.has(b) ? [bulletIds.get(b)!] : [])),
         });
       }
     }

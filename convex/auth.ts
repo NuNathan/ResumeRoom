@@ -26,7 +26,7 @@ export const {
     kind: "resend",
     sendEmail: components.resend.lib.sendEmail,
     apiKey: env.RESEND_API_KEY,
-    from: `${env.SENDER_NAME ?? "Longlist"} <${env.SENDER_EMAIL}>`,
+    from: `${env.SENDER_NAME ?? "Resume Room"} <${env.SENDER_EMAIL}>`,
   },
   urls: {
     signUp: `${SITE_URL}/validate-email`,

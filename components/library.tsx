@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { KINDS, LIBRARY_ORDER, itemText, itemTitle } from "@/lib/kinds";
-import { formatMonth, formatRange, plural, stripProtocol } from "@/lib/format";
+import { degreeTitle, formatMonth, formatRange, plural, stripProtocol } from "@/lib/format";
 import { addItems, deleteItem, duplicateItem, errorMessage, loadSampleData } from "@/lib/store";
 import type { Item, ItemKind, ItemOf, Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
@@ -413,7 +413,7 @@ function rowParts(item: Item): {
       return { title: item.name, sub: item.subtitle, date: formatRange(item.start, item.end), bullets: item.bullets, href: item.url };
     case "education":
       return {
-        title: item.degree,
+        title: degreeTitle(item),
         sub: [item.school, item.location].filter(Boolean).join(", "),
         date: formatRange(item.start, item.end),
         bullets: item.bullets,

@@ -1,5 +1,5 @@
 import { hasBullets, itemText } from "./kinds";
-import type { Item, Pick } from "./types";
+import type { Item, Pick, PickedBy } from "./types";
 
 /**
  * Stand-in for the AI picker. Scores every item against the job post by keyword overlap,
@@ -216,19 +216,25 @@ export function trimOnce(
   const recentFirst = (list: Item[]) => [...list].sort((a, b) => endKey(b).localeCompare(endKey(a)));
   const next = { ...picks };
 
-  const bulletsOf = (i: Item) => {
+  // Lines you added under an AI pick are yours: trimming leaves them.
+  const yoursOf = (i: Item) => next[i.id]?.yours ?? [];
+  const picked = (i: Item) => {
     if (!hasBullets(i)) return [];
     const p = next[i.id];
     return p.bullets ? i.bullets.filter((b) => p.bullets!.includes(b.id)) : i.bullets;
   };
+  /** The AI's own lines on an item, the ones trimming may drop. */
+  const bulletsOf = (i: Item) => picked(i).filter((b) => !yoursOf(i).includes(b.id));
   const dropWeakestBullet = (i: Item) => {
-    const chosen = bulletsOf(i);
-    const weakest = [...chosen].sort((a, b) => rank(a.text) - rank(b.text))[0];
-    next[i.id] = { ...next[i.id], bullets: chosen.filter((b) => b !== weakest).map((b) => b.id) };
+    const weakest = [...bulletsOf(i)].sort((a, b) => rank(a.text) - rank(b.text))[0];
+    next[i.id] = { ...next[i.id], bullets: picked(i).filter((b) => b !== weakest).map((b) => b.id) };
     return next;
   };
   const remove = (i: Item) => {
-    delete next[i.id];
+    const yours = yoursOf(i);
+    // With your lines on it, the item stays with just those, as yours.
+    if (yours.length) next[i.id] = { by: "you", bullets: yours };
+    else delete next[i.id];
     return next;
   };
 
@@ -239,7 +245,7 @@ export function trimOnce(
   if (longJob) return dropWeakestBullet(longJob);
   // 2. Education details go.
   const eduWithLines = ai("education").find((e) => bulletsOf(e).length > 0);
-  if (eduWithLines) return (next[eduWithLines.id] = { ...next[eduWithLines.id], bullets: [] }), next;
+  if (eduWithLines) return (next[eduWithLines.id] = { ...next[eduWithLines.id], bullets: yoursOf(eduWithLines) }), next;
   // 3. Volunteering, then extra awards and certifications, then extra projects.
   const vol = ai("volunteering")[0];
   if (vol) return remove(vol);
@@ -306,4 +312,24 @@ export function copyPicks(items: Item[], from: Record<string, Pick>): Record<str
       .filter(([id]) => ids.has(id))
       .map(([id, p]) => [id, { by: "you" as const, bullets: p.bullets }]),
   );
+}
+
+/**
+ * An item's pick after an AI run, keeping the lines you added yourself under its earlier AI
+ * pick. `fresh` is the new run's pick for the item, or undefined if it left the item out;
+ * `order` is the item's line ids, in order.
+ * - Picked again: the new lines and yours, yours still marked as yours.
+ * - Left out: just your lines, and the item becomes yours.
+ */
+export function withYourLines<Id extends string>(
+  old: { by: PickedBy; bullets?: Id[]; yours?: Id[]; reason?: string } | undefined,
+  fresh: { bullets?: Id[]; reason?: string } | undefined,
+  order: Id[],
+): { by: PickedBy; bullets?: Id[]; yours?: Id[]; reason?: string } | undefined {
+  const yours = old?.by === "ai" ? (old.yours ?? []).filter((b) => order.includes(b)) : [];
+  if (!yours.length) return fresh && { by: "ai", bullets: fresh.bullets, ...(fresh.reason !== undefined && { reason: fresh.reason }) };
+  const all = (ids: Id[]) => (ids.length === order.length ? undefined : ids);
+  if (!fresh) return { by: "you", bullets: all(order.filter((b) => yours.includes(b))) };
+  const bullets = fresh.bullets && all(order.filter((b) => fresh.bullets!.includes(b) || yours.includes(b)));
+  return { by: "ai", bullets, yours, ...(fresh.reason !== undefined && { reason: fresh.reason }) };
 }

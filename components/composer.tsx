@@ -3,20 +3,25 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { use, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, Download, LoaderCircle, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { compose, PAPER, TEMPLATES } from "@/lib/compose";
 import { downloadLetterPdf, downloadResumePdf, pdfFilename } from "@/lib/download";
 import { blankLetter, composeLetter } from "@/lib/letter";
-import { formatMonth, formatRange, plural } from "@/lib/format";
+import { degreeTitle, formatMonth, formatRange, plural } from "@/lib/format";
 import { KINDS, SECTION_ORDER, hasBullets, itemTitle, mergeOrder, sectionOrder } from "@/lib/kinds";
-import { pickForJob, trimOnce, type PickResult } from "@/lib/pick";
-import { errorMessage, setPicks, updateResume, type ResumePatch } from "@/lib/store";
-import type { Item, ItemKind, ItemOf, Paper, Pick, Resume, SectionKind, Template } from "@/lib/types";
+import { pickForJob, trimOnce, withYourLines, type PickResult } from "@/lib/pick";
+import { errorMessage, setPicks, startReadJob, startTailor, updateResume, useAiLive, type ResumePatch } from "@/lib/store";
+import type { AiLive, AiRun, ContactField, Item, ItemKind, ItemOf, Paper, Pick, Resume, SectionKind, Template } from "@/lib/types";
 import { useApp } from "./app-shell";
 import { ScaledSheet, type Fill } from "./resume-sheet";
+import { SizeControl } from "./size-control";
+import { DEFAULT_SIZE, sameSize, type SheetSize } from "@/lib/size";
 import { SortableSections, type SectionBlock } from "./sortable-sections";
 import { CoverLetterEditor } from "./cover-letter";
-import { Button, cx, toast } from "./ui";
+import { CompanyNotes, JobNotes, RunSteps, Steps, Thinking, Warning } from "./ai-notes";
+import { needsJob, planFor, writesLetter } from "@/convex/aiPlan";
+import { MAX_PAGES } from "@/convex/validators";
+import { Button, Segmented, cx, toast } from "./ui";
 
 export function ComposerRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -37,15 +42,26 @@ export function ComposerRoute({ params }: { params: Promise<{ id: string }> }) {
 
 type Tab = "resume" | "letter";
 
+/**
+ * AI in this tab. Claude runs on the server and reports on the resume (`resume.ai`);
+ * "starting" covers the moment before it does. When AI isn't set up on the server,
+ * "matching" and "matched" are the keyword fallback, which runs here in the browser.
+ */
 type AiState =
   | { status: "idle" }
-  | { status: "running"; step: number }
-  | { status: "done"; result: PickResult; before: Resume["picks"] };
+  | { status: "starting"; task: "job" | "tailor" }
+  | { status: "matching"; step: number }
+  | { status: "matched"; result: PickResult };
 
-const AI_STEPS = ["Reading the job post", "Scoring your library", "Fitting it on one page"];
+const MATCH_STEPS = ["Reading the job post", "Scoring your library", "Fitting it on one page"];
 
 /** Picked from like sections, but printed in the header, so they can't move. */
-const HEADER_KINDS = ["summary", "link"] as const;
+
+/** An item's line ids, in order. */
+function linesOf(items: Item[], id: string): string[] {
+  const item = items.find((i) => i.id === id);
+  return item && hasBullets(item) ? item.bullets.map((b) => b.id) : [];
+}
 
 function Composer({ resume }: { resume: Resume }) {
   const state = useApp();
@@ -61,60 +77,132 @@ function Composer({ resume }: { resume: Resume }) {
   const [downloading, setDownloading] = useState(false);
   const [jobOpen, setJobOpen] = useState(!resume.target.posting || Object.keys(resume.picks).length === 0);
 
+  // What a running AI run has so far: its thinking, and its picks or letter as they come in.
+  const running = resume.ai?.status === "running" && resume.ai.task !== "job" ? resume.ai : undefined;
+  const live = useAiLive(resume.id, !!running);
+  const streamedPicks = running?.task === "tailor" && live?.picks?.length ? live.picks : undefined;
+  const streamedLetter = running && writesLetter(running) ? live?.letter : undefined;
+  // While AI chooses, its picks so far stand in for its earlier ones. Yours stay either way.
+  const picks = useMemo(() => {
+    if (!streamedPicks) return resume.picks;
+    const known = new Set(items.map((i) => i.id));
+    const next: Resume["picks"] = {};
+    const fresh = new Map(streamedPicks.filter((p) => known.has(p.itemId)).map((p) => [p.itemId, p]));
+    for (const [id, p] of Object.entries(resume.picks)) if (p.by === "you") next[id] = p;
+    // The run's picks so far, with the lines you added under earlier AI picks.
+    const old = Object.entries(resume.picks).filter(([, p]) => p.by === "ai" && p.yours?.length);
+    for (const id of new Set([...fresh.keys(), ...old.map(([id]) => id)])) {
+      if (next[id]) continue;
+      const kept = withYourLines(resume.picks[id], fresh.get(id), linesOf(items, id));
+      if (kept) next[id] = kept;
+    }
+    return next;
+  }, [streamedPicks, resume.picks, items]);
+  // AI may switch the resume to Compact to fit more: the page shows it as soon as it says so.
+  const template = (running?.task === "tailor" && live?.template) || resume.template;
+  const letterTemplate = resume.letterTemplate ?? resume.template;
+  /** Items AI picked in the run still going, so they show as not yet final. */
+  const pending = useMemo(() => new Set(streamedPicks?.map((p) => p.itemId)), [streamedPicks]);
+
   /** The section order while one is being dragged, so the preview follows along. */
   const [draftOrder, setDraftOrder] = useState<SectionKind[] | null>(null);
-  const order = draftOrder ?? sectionOrder(resume);
-  const doc = useMemo(() => compose(state, { ...resume, sections: order }), [state, resume, order]);
-  // Before a letter's started, preview the blank one it would start as.
+  const savedOrder = useMemo(() => sectionOrder(resume), [resume]);
+  const order = draftOrder ?? savedOrder;
+  const doc = useMemo(() => compose(state, { ...resume, picks, sections: order }), [state, resume, picks, order]);
+  // Before a letter's started, preview the blank one it would start as; while AI writes, its draft.
   const letterDoc = useMemo(
-    () => composeLetter(state, { ...resume, letter: resume.letter ?? blankLetter(resume.target) }),
-    [state, resume],
+    () => composeLetter(state, { ...resume, letter: streamedLetter ?? resume.letter ?? blankLetter(resume.target) }),
+    [state, resume, streamedLetter],
   );
   const onLetter = tab === "letter";
   const switchTab = (next: Tab) => {
     setTab(next);
     router.replace(`/resumes/${resume.id}${next === "letter" ? "?tab=letter" : ""}`, { scroll: false });
   };
-  const picks = resume.picks;
   const pickedCount = Object.keys(picks).length;
   /** Writes apply instantly (optimistic) and sync in the background; say so if one fails. */
   const report = (p: Promise<unknown>) =>
     void p.catch((e) => toast(errorMessage(e, "Couldn't save that change. Check your connection.")));
   const set = (patch: ResumePatch) => report(updateResume(resume.id, patch));
+
+  /* ---------- Size ---------- */
+  // Fitting finds the size on the page; it's saved so downloads and thumbnails match.
+  const autoFit = resume.autoFit !== false;
+  const [sizeDraft, setSizeDraft] = useState<SheetSize | null>(null);
+  const [fitted, setFitted] = useState<SheetSize | null>(null);
+  const shownSize = sizeDraft ?? (autoFit ? fitted : null) ?? resume.size ?? DEFAULT_SIZE;
+  useEffect(() => {
+    if (!autoFit || !fitted || sameSize(fitted, resume.size ?? DEFAULT_SIZE)) return;
+    const t = setTimeout(() => set({ size: fitted }), 600);
+    return () => clearTimeout(t);
+  }, [autoFit, fitted, resume.size]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPicksWith = (fn: (picks: Resume["picks"]) => Resume["picks"]) =>
     report(setPicks(resume.id, fn(latest.current.resume.picks)));
 
   /* ---------- AI ---------- */
   const fillRef = useRef(fill);
   const [fitting, setFitting] = useState(false);
+  /** Write the cover letter at the same time as choosing. The new resume dialog can ask for it. */
+  const [withLetter, setWithLetter] = useState(() => search.get("pick") === "ai" && search.get("letter") === "1");
+  /** Picks (and the letter, if AI rewrote it too) from before this tab's last AI run, for Undo. */
+  const [undoTo, setUndoTo] = useState<{ picks: Resume["picks"]; template: Template; letter?: Resume["letter"] | null } | null>(null);
+  /** The server run this tab has watched, so a result from days ago doesn't show as news. */
+  const [watched, setWatched] = useState<string | null>(null);
+  // Reading the job and choosing both show in the job panel; the letter has its own tab.
+  const run = resume.ai && resume.ai.task !== "letter" ? resume.ai : undefined;
   // Steps advance from state, so React's double-mount in dev and hidden routes can't strand a run.
   const latest = useRef({ resume, items });
   useEffect(() => {
     latest.current = { resume, items };
   });
 
+  // Watch runs as they happen (here or in another tab), and fit the page once the picks land:
+  // when the run ends, or as soon as they're saved if the letter is still being written.
+  // Adjusted while rendering, as React suggests for state that follows a prop.
+  const runKey = run && `${run.id}:${run.status}:${run.step}`;
+  const [seenKey, setSeenKey] = useState(runKey);
+  if (run && runKey !== seenKey) {
+    setSeenKey(runKey);
+    const sawRunning = !!seenKey?.startsWith(`${run.id}:running:`);
+    if (run.status === "running") {
+      setWatched(run.id);
+      if (ai.status === "starting") setAi({ status: "idle" });
+      if (sawRunning && run.task === "tailor" && run.step === "writing") setFitting(true);
+    } else if (sawRunning) {
+      setWatched(run.id);
+      setAi({ status: "idle" });
+      if (run.status === "done" && run.task === "tailor") setFitting(true);
+    }
+  }
+
+  // Keyword matching, when AI isn't set up on the server.
   useEffect(() => {
-    if (ai.status !== "running") return;
+    if (ai.status !== "matching") return;
     const t = setTimeout(() => {
-      if (ai.step < AI_STEPS.length - 1) return setAi({ status: "running", step: ai.step + 1 });
+      if (ai.step < MATCH_STEPS.length - 1) return setAi({ status: "matching", step: ai.step + 1 });
       const { resume: r0, items: all } = latest.current;
-      const before = r0.picks;
       const result = pickForJob(all, r0.target.posting, r0.target.role);
       // Keep anything you picked yourself; replace earlier AI picks.
-      const yours = Object.fromEntries(Object.entries(before).filter(([, p]) => p.by === "you"));
-      void setPicks(r0.id, { ...result.picks, ...yours }).catch((e) => toast(errorMessage(e, "Couldn't save the AI picks.")));
-      setAi({ status: "done", result, before });
+      const yours = Object.fromEntries(Object.entries(r0.picks).filter(([, p]) => p.by === "you"));
+      const next: Resume["picks"] = {};
+      for (const id of new Set([...Object.keys(result.picks), ...Object.keys(r0.picks)])) {
+        if (yours[id]) continue;
+        const kept = withYourLines(r0.picks[id], result.picks[id], linesOf(all, id));
+        if (kept) next[id] = kept;
+      }
+      void setPicks(r0.id, { ...next, ...yours }).catch((e) => toast(errorMessage(e, "Couldn't save the AI picks.")));
+      setAi({ status: "matched", result });
       setFitting(true);
     }, 750);
     return () => clearTimeout(t);
   }, [ai]);
 
-  // The estimate is rough, so after AI picks, trim against the real page until it fits.
+  // AI aims for the page limit, but only the real layout knows. Trim its picks until they fit.
   useEffect(() => {
     if (!fitting) return;
     const t = setTimeout(() => {
       const { resume: r, items: all } = latest.current;
-      if (fillRef.current.fill <= 1.001) return setFitting(false);
+      if (fillRef.current.pages <= (r.maxPages ?? 1)) return setFitting(false);
       const next = trimOnce(all, r.picks, r.target.posting, r.target.role);
       if (!next) return setFitting(false);
       void setPicks(r.id, next).catch(() => setFitting(false));
@@ -122,14 +210,50 @@ function Composer({ resume }: { resume: Resume }) {
     return () => clearTimeout(t);
   }, [fitting, resume.picks]);
 
-  const runAi = () => setAi({ status: "running", step: 0 });
+  const busy = ai.status === "starting" || ai.status === "matching" || run?.status === "running";
+
+  async function runAi(alsoLetter = withLetter) {
+    if (busy) return;
+    const was = latest.current.resume;
+    setUndoTo({ picks: was.picks, template: was.template, ...(alsoLetter && { letter: was.letter ?? null }) });
+    setAi({ status: "starting", task: "tailor" });
+    try {
+      const started = await startTailor(resume.id, alsoLetter);
+      if (started === "off") {
+        setAi({ status: "matching", step: 0 });
+        if (alsoLetter) {
+          setUndoTo({ picks: was.picks, template: was.template });
+          toast("AI isn't set up on this server, so it only picked. Start the letter from the template on the Cover letter tab.");
+        }
+      }
+    } catch (e) {
+      toast(errorMessage(e, "Couldn't start AI. Check your connection and try again."));
+      setAi({ status: "idle" });
+    }
+  }
+
+  async function readJob() {
+    if (busy) return;
+    setAi({ status: "starting", task: "job" });
+    try {
+      const started = await startReadJob(resume.id);
+      if (started !== "started") setAi({ status: "idle" });
+      if (started === "off") toast("Reading job posts isn't set up on this server.");
+      if (started === "current") toast("This job post has already been read.");
+    } catch (e) {
+      toast(errorMessage(e, "Couldn't start reading the job post. Check your connection and try again."));
+      setAi({ status: "idle" });
+    }
+  }
 
   const autoRan = useRef(false);
   useEffect(() => {
     if (autoRan.current || search.get("pick") !== "ai") return;
     autoRan.current = true;
     router.replace(`/resumes/${resume.id}`, { scroll: false });
-    setAi({ status: "running", step: 0 });
+    void runAi();
+    // runAi reads the latest resume through a ref; running once per visit is the point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, router, resume.id]);
 
   /* ---------- picking ---------- */
@@ -152,9 +276,15 @@ function Composer({ resume }: { resume: Resume }) {
       const p = picks[item.id];
       if (!p) return picks;
       const current = p.bullets ?? item.bullets.map((b) => b.id);
-      const nextIds = current.includes(bulletId) ? current.filter((x) => x !== bulletId) : [...current, bulletId];
+      const adding = !current.includes(bulletId);
+      const nextIds = adding ? [...current, bulletId] : current.filter((x) => x !== bulletId);
       const ordered = item.bullets.map((b) => b.id).filter((x) => nextIds.includes(x));
-      const pick: Pick = { ...p, bullets: ordered.length === item.bullets.length ? undefined : ordered };
+      const bullets = ordered.length === item.bullets.length ? undefined : ordered;
+      if (p.by === "you") return { ...picks, [item.id]: { ...p, bullets } };
+      // Under an AI pick, a line you add is yours, so later AI runs keep it; the item stays the AI's.
+      const yours = adding ? [...(p.yours ?? []), bulletId] : (p.yours ?? []).filter((x) => x !== bulletId);
+      const pick: Pick = { ...p, bullets, yours: yours.length ? yours : undefined };
+      if (!pick.yours) delete pick.yours;
       return { ...picks, [item.id]: pick };
     });
   }
@@ -163,8 +293,8 @@ function Composer({ resume }: { resume: Resume }) {
     setDownloading(true);
     try {
       const name = pdfFilename(state.profile.name, onLetter ? `${resume.title} cover letter` : resume.title);
-      if (onLetter) await downloadLetterPdf(letterDoc, resume.template, resume.paper, name);
-      else await downloadResumePdf(doc, resume.template, resume.paper, name);
+      if (onLetter) await downloadLetterPdf(letterDoc, letterTemplate, resume.paper, name);
+      else await downloadResumePdf(doc, resume.template, resume.paper, shownSize, name);
       toast(`Downloaded ${name}`);
     } catch (e) {
       console.error(e);
@@ -172,6 +302,56 @@ function Composer({ resume }: { resume: Resume }) {
     } finally {
       setDownloading(false);
     }
+  }
+
+  /** Show or leave off your email or phone. */
+  function toggleContact(field: ContactField) {
+    const hide = new Set(resume.hideContact);
+    if (hide.has(field)) hide.delete(field);
+    else hide.add(field);
+    set({ hideContact: [...hide] });
+  }
+
+  /**
+   * What prints under your name: email and phone from your details, then the links you pick.
+   * Pinned at the top with the summary.
+   */
+  function contactBlock(): SectionBlock {
+    const hidden = new Set(resume.hideContact);
+    const own = CONTACT_FIELDS.filter((f) => !onlyPicked || (!hidden.has(f.key) && state.profile[f.key].trim()));
+    const links = items.filter((i) => i.kind === "link" && (!onlyPicked || picks[i.id]));
+    const saved = CONTACT_FIELDS.filter((f) => state.profile[f.key].trim());
+    const shown = saved.filter((f) => !hidden.has(f.key)).length;
+    const allLinks = items.filter((i) => i.kind === "link");
+    return {
+      key: "contact",
+      title: "Contact",
+      count: `${shown + allLinks.filter((i) => picks[i.id]).length} of ${saved.length + allLinks.length}`,
+      aside: "Prints under your name",
+      content: (
+        <ul className="divide-y divide-rule">
+          {own.map((f) => (
+            <ContactRow
+              key={f.key}
+              label={f.label}
+              value={state.profile[f.key].trim()}
+              on={!hidden.has(f.key)}
+              onToggle={() => toggleContact(f.key)}
+            />
+          ))}
+          {links.map((item) => (
+            <PickRow
+              key={item.id}
+              item={item}
+              pick={picks[item.id]}
+              pending={pending.has(item.id)}
+              onToggle={toggle}
+              onToggleBullet={toggleBullet}
+            />
+          ))}
+        </ul>
+      ),
+    };
   }
 
   /** One section of the list on the left, or null when there's nothing in it to show. */
@@ -184,14 +364,21 @@ function Composer({ resume }: { resume: Resume }) {
       key: k,
       title: KINDS[k].label,
       count: `${n} of ${total.length}`,
-      aside: k === "summary" ? "Pick one, prints at the top" : k === "link" ? "Print at the top" : undefined,
+      aside: k === "summary" ? "Pick one, prints at the top" : undefined,
       content:
         k === "skill" ? (
-          <SkillPicker skills={list as ItemOf<"skill">[]} picks={picks} onToggle={toggle} />
+          <SkillPicker skills={list as ItemOf<"skill">[]} picks={picks} pending={pending} onToggle={toggle} />
         ) : (
           <ul className="divide-y divide-rule">
             {list.map((item) => (
-              <PickRow key={item.id} item={item} pick={picks[item.id]} onToggle={toggle} onToggleBullet={toggleBullet} />
+              <PickRow
+                key={item.id}
+                item={item}
+                pick={picks[item.id]}
+                pending={pending.has(item.id)}
+                onToggle={toggle}
+                onToggleBullet={toggleBullet}
+              />
             ))}
           </ul>
         ),
@@ -199,7 +386,9 @@ function Composer({ resume }: { resume: Resume }) {
   }
 
   const shownFill = onLetter ? letterFill : fill;
-  const over = shownFill.fill > 1.001;
+  // A letter is always one page; the resume's limit is yours to set.
+  const maxPages = onLetter ? 1 : (resume.maxPages ?? 1);
+  const over = shownFill.pages > maxPages;
 
   return (
     <div className="mx-auto max-w-[90rem] px-4 sm:px-6">
@@ -221,7 +410,7 @@ function Composer({ resume }: { resume: Resume }) {
           className="display-semi min-w-0 flex-1 rounded-control border border-transparent bg-transparent px-2 py-1 text-xl hover:border-rule-strong focus-visible:border-pen focus-visible:bg-sheet focus-visible:outline-none"
         />
         <div className="flex items-center gap-5 max-md:w-full max-md:justify-between">
-          <FillMeter fill={shownFill} />
+          <FillMeter fill={shownFill} max={maxPages} />
           <Button
             variant="primary"
             onClick={download}
@@ -279,12 +468,12 @@ function Composer({ resume }: { resume: Resume }) {
         id="application-panel"
         role="tabpanel"
         aria-labelledby={`tab-${tab}`}
-        className="relative grid gap-10 pt-6 pb-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:gap-14"
+        className="relative grid grid-cols-[minmax(0,1fr)] gap-10 pt-6 pb-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] xl:gap-14"
       >
         {/* ---------------- Left: choose, or write the letter ---------------- */}
-        <div className={cx("min-w-0", mobileView !== "pick" && "hidden lg:block")}>
+        <div className={cx("min-w-0 [overflow-wrap:anywhere]", mobileView !== "pick" && "hidden lg:block")}>
           {onLetter ? (
-            <CoverLetterEditor resume={resume} onChange={(letter) => set({ letter })} />
+            <CoverLetterEditor resume={resume} live={live} onChange={(letter) => set({ letter })} />
           ) : (
           <>
           <JobPanel
@@ -296,13 +485,27 @@ function Composer({ resume }: { resume: Resume }) {
             setOpen={setJobOpen}
             onChange={(target) => set({ target })}
             ai={ai}
-            onRun={runAi}
-            onUndo={() => {
-              if (ai.status !== "done") return;
-              setPicksWith(() => ai.before);
-              setAi({ status: "idle" });
-              toast("Undid AI picks");
-            }}
+            run={run && (run.status === "running" || run.id === watched) ? run : undefined}
+            live={run?.task === "tailor" ? live : null}
+            withLetter={withLetter}
+            setWithLetter={setWithLetter}
+            onRun={() => void runAi()}
+            onRead={() => void readJob()}
+            onOpenLetter={() => switchTab("letter")}
+            onUndo={
+              undoTo &&
+              (() => {
+                setPicksWith(() => undoTo.picks);
+                // AI may have switched the style to fit more: put it back too.
+                if (resume.template !== undoTo.template) set({ template: undoTo.template });
+                const letter = undoTo.letter !== undefined && run?.plan.includes("writing") && !run.letterError;
+                if (letter) set({ letter: undoTo.letter });
+                setUndoTo(null);
+                setAi({ status: "idle" });
+                setWatched(null);
+                toast(letter ? "Undid AI picks and the cover letter" : "Undid AI picks");
+              })
+            }
           />
 
           <div className="sticky top-15 z-10 -mx-1 mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 bg-desk/95 px-1 py-3 backdrop-blur">
@@ -351,7 +554,7 @@ function Composer({ resume }: { resume: Resume }) {
 
           <div className="mt-6">
             <SortableSections
-              pinned={HEADER_KINDS.flatMap((k) => sectionBlock(k) ?? [])}
+              pinned={[sectionBlock("summary"), contactBlock()].filter((b): b is SectionBlock => !!b)}
               sections={order.flatMap((k) => sectionBlock(k) ?? [])}
               onPreview={(shown) => setDraftOrder(shown && mergeOrder(sectionOrder(resume), shown))}
               onMove={(shown) => set({ sections: mergeOrder(sectionOrder(resume), shown) })}
@@ -385,11 +588,12 @@ function Composer({ resume }: { resume: Resume }) {
         >
           <div className="lg:sticky lg:top-20">
             <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+              {/* The resume and its letter each have their own style. */}
               <Segmented
                 label="Style"
-                value={resume.template}
+                value={onLetter ? letterTemplate : template}
                 options={(Object.keys(TEMPLATES) as Template[]).map((t) => ({ value: t, label: TEMPLATES[t].label }))}
-                onChange={(template) => set({ template })}
+                onChange={(t) => set(onLetter ? { letterTemplate: t } : { template: t })}
               />
               <Segmented
                 label="Paper"
@@ -397,15 +601,28 @@ function Composer({ resume }: { resume: Resume }) {
                 options={(Object.keys(PAPER) as Paper[]).map((p) => ({ value: p, label: PAPER[p].label }))}
                 onChange={(paper) => set({ paper })}
               />
+              {!onLetter && (
+                <Segmented
+                  label="Pages"
+                  value={String(maxPages)}
+                  options={Array.from({ length: MAX_PAGES }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
+                  onChange={(n) => set({ maxPages: Number(n) })}
+                />
+              )}
+              {!onLetter && <SizeControl autoFit={autoFit} shown={shownSize} onChange={set} onPreview={setSizeDraft} />}
             </div>
             <div className="max-h-[calc(100dvh-9.5rem)] overflow-y-auto overscroll-contain rounded-paper pb-2 [scrollbar-width:thin] max-lg:max-h-none">
               {onLetter ? (
-                <ScaledSheet letter={letterDoc} template={resume.template} paper={resume.paper} onMeasure={setLetterFill} />
+                <ScaledSheet letter={letterDoc} template={letterTemplate} paper={resume.paper} onMeasure={setLetterFill} />
               ) : (
                 <ScaledSheet
                   doc={doc}
-                  template={resume.template}
+                  template={template}
                   paper={resume.paper}
+                  maxPages={maxPages}
+                  size={sizeDraft ?? resume.size}
+                  autoFit={autoFit && !sizeDraft}
+                  onFit={(s) => setFitted((was) => (was && sameSize(was, s) ? was : s))}
                   onMeasure={(f) => {
                     fillRef.current = f;
                     setFill(f);
@@ -417,10 +634,10 @@ function Composer({ resume }: { resume: Resume }) {
               <p className="mt-3 text-sm text-red">
                 {onLetter
                   ? "This runs onto a second page. Most cover letters fit on one: try cutting a paragraph."
-                  : "This runs onto a second page. Remove a few lines, or switch to the Compact style."}
+                  : `This runs onto page ${shownFill.pages}, past your ${maxPages === 1 ? "one-page" : `${maxPages}-page`} limit. Remove a few lines, switch to the Compact style, or allow more pages.`}
               </p>
             )}
-            {onLetter && <p className="mt-3 text-sm text-ink-2">Style and paper match the resume. The date is the day you download it.</p>}
+            {onLetter && <p className="mt-3 text-sm text-ink-2">The letter has its own style; the paper size matches the resume. The date is the day you download it.</p>}
           </div>
         </div>
       </div>
@@ -430,12 +647,19 @@ function Composer({ resume }: { resume: Resume }) {
 
 /* ---------------------------------------------------------------- Fill meter */
 
-function FillMeter({ fill }: { fill: Fill }) {
-  const pct = Math.round(fill.fill * 100);
-  const over = fill.fill > 1.001;
-  const label = over ? `Runs onto page ${fill.pages}` : pct === 0 ? "Empty page" : `${pct}% of one page`;
+function FillMeter({ fill, max }: { fill: Fill; max: number }) {
+  // How much of the allowed pages is used.
+  const pct = Math.round((fill.fill / max) * 100);
+  const over = fill.pages > max;
+  const label = over
+    ? `Runs onto page ${fill.pages}`
+    : fill.fill === 0
+      ? "Empty page"
+      : max === 1
+        ? `${pct}% of one page`
+        : `${fill.fill.toFixed(1)} of ${max} pages`;
   return (
-    <div className="flex items-center gap-2.5" title="How much of one page your picks fill">
+    <div className="flex items-center gap-2.5" title={max === 1 ? "How much of one page your picks fill" : `How much of your ${max} pages your picks fill`}>
       <div
         role="meter"
         aria-label="Page fill"
@@ -463,7 +687,13 @@ function JobPanel({
   setOpen,
   onChange,
   ai,
+  run,
+  live,
+  withLetter,
+  setWithLetter,
   onRun,
+  onRead,
+  onOpenLetter,
   onUndo,
   itemCount,
   aiCount,
@@ -477,13 +707,33 @@ function JobPanel({
   setOpen: (o: boolean) => void;
   onChange: (t: Resume["target"]) => void;
   ai: AiState;
+  /** The server run (reading the job or choosing), once this tab has seen it. */
+  run?: AiRun;
+  /** What the choosing run has so far. */
+  live: AiLive | null;
+  withLetter: boolean;
+  setWithLetter: (on: boolean) => void;
   onRun: () => void;
-  onUndo: () => void;
+  onRead: () => void;
+  onOpenLetter: () => void;
+  onUndo: (() => void) | null;
 }) {
   const t = resume.target;
-  const running = ai.status === "running";
+  const working = ai.status === "starting" || run?.status === "running";
+  const company = t.company.trim();
+  // Whether there's a new job post to read: a link or pasted text that hasn't been read yet.
+  const unread = needsJob(t, resume);
+  const alsoLetter = (
+    <label className="flex basis-full items-center gap-2 text-sm">
+      <input type="checkbox" className="size-4 accent-pen" checked={withLetter} onChange={(e) => setWithLetter(e.target.checked)} />
+      {resume.letter ? "Also rewrite the cover letter" : "Also write the cover letter"}
+      <span className="text-ink-2">at the same time</span>
+    </label>
+  );
+  const wrote = run?.status === "done" && run.task === "tailor" && run.plan.includes("writing");
   return (
-    <section aria-labelledby="job-h" className="rounded-paper bg-sheet shadow-paper">
+    // AI text (notes, sources, thinking) can hold long links: they break rather than widen the panel.
+    <section aria-labelledby="job-h" className="min-w-0 rounded-paper bg-sheet shadow-paper [overflow-wrap:anywhere]">
       <div className="flex items-center gap-3 px-5 pt-4 pb-3">
         <h2 id="job-h" className="min-w-0 flex-1">
           <span className="block text-sm text-ink-2">Applying for</span>
@@ -513,79 +763,193 @@ function JobPanel({
             <input className="field" value={t.company} onChange={(e) => onChange({ ...t, company: e.target.value })} />
           </label>
           <label className="col-span-2">
+            <span className="mb-1 block text-sm font-semibold">Link to the job post</span>
+            <input
+              type="url"
+              inputMode="url"
+              className="field"
+              placeholder="https://… AI opens it, summarizes the post and looks up the company"
+              value={t.url ?? ""}
+              onChange={(e) => onChange({ ...t, url: e.target.value })}
+            />
+          </label>
+          <label className="col-span-2">
             <span className="mb-1 block text-sm font-semibold">Job post</span>
             <textarea
               rows={7}
               className="field text-sm leading-relaxed"
-              placeholder="Paste the job description so AI can match your library to it"
+              placeholder="Paste the job description, or add the link above and AI will read it"
               value={t.posting}
               onChange={(e) => onChange({ ...t, posting: e.target.value })}
             />
           </label>
+          {unread && !working && (
+            <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button size="sm" onClick={onRead}>
+                <span className="swatch" data-by="ai" /> Read job post
+              </Button>
+              <span className="text-sm text-ink-2">Summarizes it and looks up {company || "the company"}.</span>
+            </div>
+          )}
         </div>
       )}
 
-      <div className="border-t border-rule bg-desk/40 px-5 py-4 rounded-b-paper">
-        {ai.status === "running" ? (
-          <ol className="grid gap-2 text-sm" aria-live="polite">
-            {AI_STEPS.map((s, i) => (
-              <li key={s} className={cx("flex items-center gap-2.5", i > ai.step ? "text-ink-3" : "text-ink")}>
-                {i < ai.step ? (
-                  <Check className="size-4 text-pen" aria-label="Done" />
-                ) : i === ai.step ? (
-                  <LoaderCircle className="size-4 animate-spin" aria-label="Working" />
-                ) : (
-                  <span className="grid size-4 place-items-center">
-                    <span className="size-1.5 rounded-full bg-rule-strong" />
-                  </span>
-                )}
-                {i === 1 ? `Scoring ${plural(itemCount, "item")} in your library` : s}
-              </li>
-            ))}
-          </ol>
-        ) : ai.status === "done" ? (
+      <div className="rounded-b-paper border-t border-rule bg-desk/40 px-5 py-4">
+        {working ? (
+          <div>
+            <RunSteps
+              run={run?.status === "running" ? run : undefined}
+              plan={planFor(ai.status === "starting" ? ai.task : "tailor", t, resume, true, ai.status === "starting" && withLetter)}
+              company={company}
+              itemCount={itemCount}
+            />
+            {run?.status === "running" && run.step === "choosing" && (
+              <Thinking text={live?.thinking}>
+                {live?.picks?.length ? `${plural(live.picks.length, "item")} picked so far` : null}
+              </Thinking>
+            )}
+            {run?.status === "running" && run.task === "tailor" && run.step === "writing" && (
+              <>
+                <p className="mt-3 text-sm">
+                  <span className="font-semibold">Your picks are in.</span> AI is still writing the cover letter.{" "}
+                  <button onClick={onOpenLetter} className="font-semibold text-pen underline-offset-4 hover:underline">
+                    Watch it write
+                  </button>
+                </p>
+                <Thinking text={live?.letterThinking} />
+              </>
+            )}
+            <p className="mt-3 text-sm text-ink-2">
+              {(run?.task ?? (ai.status === "starting" && ai.task)) === "job"
+                ? "This takes a few seconds. You can keep working meanwhile."
+                : "This takes a minute or two. You can leave this page; the picks will be here when you come back."}
+            </p>
+          </div>
+        ) : ai.status === "matching" ? (
+          <Steps
+            steps={MATCH_STEPS.map((s, i) => (i === 1 ? `Scoring ${plural(itemCount, "item")} in your library` : s))}
+            current={ai.step}
+          />
+        ) : run?.status === "error" ? (
+          <div role="alert">
+            <p className="flex items-start gap-2 text-sm">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red" aria-hidden="true" />
+              <span>
+                <span className="font-semibold">AI couldn&apos;t finish.</span> {run.error}
+              </span>
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" onClick={run.task === "job" ? onRead : onRun}>
+                <span className="swatch" data-by="ai" /> Try again
+              </Button>
+            </div>
+          </div>
+        ) : (run?.status === "done" && run.task === "tailor") || ai.status === "matched" ? (
           <div aria-live="polite">
             <p className="text-sm">
               <span className="font-semibold">
-                {fitting ? "Fitting it on one page…" : `AI picked ${plural(aiCount, "item")}.`}
+                {fitting
+                  ? (resume.maxPages ?? 1) > 1
+                    ? `Fitting it on ${resume.maxPages} pages…`
+                    : "Fitting it on one page…"
+                  : aiCount
+                    ? `AI picked ${plural(aiCount, "item")}.`
+                    : "AI didn't find anything in your library for this job."}
               </span>{" "}
-              {ai.result.matched.length > 0
-                ? `${ai.result.matching} of them mention what the job asks for: ${ai.result.matched.slice(0, 6).join(", ")}${ai.result.matched.length > 6 ? ", and more" : ""}.`
-                : "The job post didn't name skills from your library, so it chose your most recent work."}{" "}
+              {ai.status === "matched"
+                ? ai.result.matched.length > 0
+                  ? `${ai.result.matching} of them mention what the job asks for: ${ai.result.matched.slice(0, 6).join(", ")}${ai.result.matched.length > 6 ? ", and more" : ""}.`
+                  : "The job post didn't name skills from your library, so it chose your most recent work."
+                : run?.note}{" "}
               Your own picks were kept.
+              {wrote && !run.letterError && " It wrote your cover letter too."}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
+            {wrote && run.letterError && <Warning text={`The cover letter wasn't written: ${run.letterError}`} />}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button size="sm" onClick={onRun}>
                 <span className="swatch" data-by="ai" /> Pick again
               </Button>
-              <Button size="sm" variant="ghost" onClick={onUndo}>
-                <RotateCcw className="size-3.5" /> Undo
-              </Button>
+              {wrote && !run.letterError && (
+                <Button size="sm" variant="ghost" onClick={onOpenLetter}>
+                  Open cover letter
+                </Button>
+              )}
+              {onUndo && (
+                <Button size="sm" variant="ghost" onClick={onUndo}>
+                  <RotateCcw className="size-3.5" /> Undo
+                </Button>
+              )}
+              {alsoLetter}
             </div>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button
               onClick={onRun}
-              disabled={running}
               className="inline-flex h-10 items-center gap-2.5 rounded-control bg-ink px-4 text-sm font-semibold text-white hover:bg-[#252e5c] active:translate-y-px"
             >
               <span className="swatch" data-by="ai" />
               Let AI choose
             </button>
             <p className="min-w-0 flex-1 basis-48 text-sm text-ink-2">
-              {t.posting.trim()
-                ? "Highlights what matches the job post and fits it on one page. Your own picks stay."
-                : "Paste the job post first for the best picks. Without it, AI picks your most recent work."}
+              {t.posting.trim() || t.url?.trim()
+                ? `Highlights what fits ${unread ? "once the job post is read" : "the job post"}${company ? ` and ${company}` : ""}, and keeps it to ${(resume.maxPages ?? 1) === 1 ? "one page" : `${resume.maxPages} pages`}. Your own picks stay.`
+                : company
+                  ? `Picks for the role and ${company}. Add the job post or its link for better picks.`
+                  : "Add the job post or a link to it first for the best picks."}
             </p>
+            {alsoLetter}
           </div>
         )}
+        {resume.jobSummary?.note && !working && <Warning text={resume.jobSummary.note} />}
       </div>
+      {!working && resume.jobSummary && <JobNotes job={resume.jobSummary} />}
+      {!working && resume.companyResearch && <CompanyNotes company={resume.companyResearch} />}
     </section>
   );
 }
 
 /* ---------------------------------------------------------------- Rows */
+
+const CONTACT_FIELDS: { key: ContactField; label: string }[] = [
+  { key: "email", label: "Email" },
+  { key: "phone", label: "Phone" },
+];
+
+/** Your email or phone, on or off for this resume. Without one saved, a way to add it. */
+function ContactRow({ label, value, on, onToggle }: { label: string; value: string; on: boolean; onToggle: () => void }) {
+  if (!value)
+    return (
+      <li className="flex items-start gap-3 px-1 py-3.5">
+        <span aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 rounded-[4px] border-[1.5px] border-dashed border-rule-strong" />
+        <span className="text-sm text-ink-2">
+          <span className="font-semibold text-ink">{label}</span> isn&apos;t in your details.{" "}
+          <Link href="/library" className="font-semibold text-pen underline-offset-4 hover:underline">
+            Add it in your library
+          </Link>
+        </span>
+      </li>
+    );
+  return (
+    <li className="py-2.5">
+      <button
+        aria-pressed={on}
+        onClick={onToggle}
+        className="group flex w-full items-start gap-3 rounded-control px-1 py-1 text-left hover:bg-ink/[0.035]"
+      >
+        <Box on={on} by="you" />
+        <span className="min-w-0 flex-1">
+          <span className="font-semibold">
+            <span className="hl" data-on={on} data-by="you">
+              {label}
+            </span>
+          </span>
+          <span className="block truncate text-sm text-ink-2">{value}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
 
 function Box({ on, by }: { on: boolean; by?: "you" | "ai" }) {
   return (
@@ -610,7 +974,7 @@ function rowMeta(item: Item): { title: string; sub?: string; date?: string } {
     case "project":
       return { title: item.name, sub: item.subtitle, date: formatRange(item.start, item.end) };
     case "education":
-      return { title: item.degree, sub: item.school, date: formatRange(item.start, item.end) };
+      return { title: degreeTitle(item), sub: item.school, date: formatRange(item.start, item.end) };
     case "certification":
       return { title: item.name, sub: item.issuer, date: formatMonth(item.date) };
     case "achievement":
@@ -627,11 +991,14 @@ function rowMeta(item: Item): { title: string; sub?: string; date?: string } {
 function PickRow({
   item,
   pick,
+  pending,
   onToggle,
   onToggleBullet,
 }: {
   item: Item;
   pick?: Pick;
+  /** AI picked it in the run still going. */
+  pending: boolean;
   onToggle: (i: Item) => void;
   onToggleBullet: (i: Item, b: string) => void;
 }) {
@@ -651,7 +1018,7 @@ function PickRow({
         <Box on={on} by={pick?.by} />
         <span className="min-w-0 flex-1">
           <span className="font-semibold">
-            <span className="hl" data-on={on} data-by={pick?.by}>
+            <span className="hl" data-on={on} data-by={pick?.by} data-live={pending}>
               {title}
             </span>
           </span>
@@ -689,7 +1056,8 @@ function PickRow({
                     {bOn && <Check className="size-2.5" strokeWidth={3.5} />}
                   </span>
                   <span className={bOn ? "text-ink" : "text-ink-3 line-through decoration-rule-strong"}>
-                    <span className="hl" data-on={bOn} data-by={pick?.by}>
+                    {/* A line you added under an AI pick is yours, highlighted as yours. */}
+                    <span className="hl" data-on={bOn} data-by={pick?.yours?.includes(b.id) ? "you" : pick?.by}>
                       {b.text}
                     </span>
                   </span>
@@ -707,10 +1075,13 @@ function PickRow({
 function SkillPicker({
   skills,
   picks,
+  pending,
   onToggle,
 }: {
   skills: ItemOf<"skill">[];
   picks: Resume["picks"];
+  /** Skills AI picked in the run still going. */
+  pending: Set<string>;
   onToggle: (i: Item) => void;
 }) {
   const groups = [...new Set(skills.map((s) => s.group))];
@@ -734,7 +1105,7 @@ function SkillPicker({
                       p ? "font-semibold text-ink" : "text-ink-2 hover:bg-ink/[0.05] hover:text-ink",
                     )}
                   >
-                    <span className="hl" data-on={!!p} data-by={p?.by}>
+                    <span className="hl" data-on={!!p} data-by={p?.by} data-live={pending.has(s.id)}>
                       {s.name}
                     </span>
                   </button>
@@ -747,38 +1118,3 @@ function SkillPicker({
   );
 }
 
-/* ---------------------------------------------------------------- Segmented */
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
-      <span className="text-ink-2">{label}</span>
-      <div className="inline-flex rounded-control bg-desk-2 p-0.5">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            role="radio"
-            aria-checked={value === o.value}
-            onClick={() => onChange(o.value)}
-            className={cx(
-              "rounded-[4px] px-2.5 py-1 font-semibold transition-colors",
-              value === o.value ? "bg-sheet text-ink shadow-sm" : "text-ink-2 hover:text-ink",
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}

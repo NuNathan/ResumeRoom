@@ -6,7 +6,7 @@ import { Library } from "@/components/library";
 import { ProfileDialog } from "@/components/profile-dialog";
 import { titleList } from "@/components/resume-impact";
 import * as store from "@/lib/store";
-import { appState, experience, profile, resumeOf, skill } from "../helpers/items";
+import { appState, education, experience, profile, resumeOf, skill } from "../helpers/items";
 import { renderWithApp, toastAction } from "../helpers/render";
 
 /*
@@ -67,6 +67,16 @@ describe("editing an item", () => {
     expect(saved).toMatchObject({ id: job.id, role: "Engineer", org: "Acme", end: null });
     expect(original).toBe(job); // so existing lines keep their ids
     expect(await screen.findByText("Saved and updated 2 resumes")).toBeTruthy();
+  });
+
+  test("an education's major is its own optional box", async () => {
+    const user = userEvent.setup();
+    const school = education({ degree: "Bachelor of Science", school: "University of Calgary" });
+    await renderWithApp(<ItemEditor item={school} isNew={false} groups={[]} usedOn={[]} onClose={vi.fn()} />, appState([school]));
+    await user.type(screen.getByRole("textbox", { name: "Major" }), "Computer Science");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(saveItem).toHaveBeenCalled());
+    expect(saveItem.mock.calls[0][0]).toMatchObject({ degree: "Bachelor of Science", major: "Computer Science", school: "University of Calgary" });
   });
 
   test("required fields are checked before saving", async () => {

@@ -87,7 +87,7 @@ function ResumeTile({ resume }: { resume: Resume }) {
     <li className="group relative">
       <Link href={`/resumes/${resume.id}`} className="block rounded-paper" aria-label={`Open ${resume.title}`}>
         <div className="transition-transform duration-200 group-hover:-translate-y-1">
-          <ScaledSheet doc={doc} template={resume.template} paper={resume.paper} clip emptyHint="Nothing picked yet" />
+          <ScaledSheet doc={doc} template={resume.template} paper={resume.paper} size={resume.size} clip emptyHint="Nothing picked yet" />
         </div>
       </Link>
       <div className="mt-3 flex items-start gap-2">
@@ -130,7 +130,7 @@ function ResumeTile({ resume }: { resume: Resume }) {
               label: "Download PDF",
               icon: <Download />,
               onSelect: async () => {
-                await downloadResumePdf(doc, resume.template, resume.paper, pdfFilename(state.profile.name, resume.title));
+                await downloadResumePdf(doc, resume.template, resume.paper, resume.size, pdfFilename(state.profile.name, resume.title));
                 toast("Downloaded PDF");
               },
             },

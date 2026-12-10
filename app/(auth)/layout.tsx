@@ -6,7 +6,7 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[minmax(26rem,34rem)_1fr]">
       <div className="flex flex-col bg-sheet px-6 py-6 sm:px-12 lg:px-14">
-        <Link href="/sign-in" className="self-start rounded-sm" aria-label="Longlist home">
+        <Link href="/sign-in" className="self-start rounded-sm" aria-label="Resume Room home">
           <Logo />
         </Link>
         <main className="flex flex-1 flex-col justify-center py-12">

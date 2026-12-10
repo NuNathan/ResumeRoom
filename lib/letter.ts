@@ -28,7 +28,7 @@ export function formatLetterDate(date: Date): string {
 
 export function composeLetter(
   state: Pick<AppState, "profile" | "items">,
-  resume: Pick<Resume, "picks" | "letter">,
+  resume: Pick<Resume, "picks" | "letter" | "hideContact">,
   today = new Date(),
 ): LetterDoc {
   const letter = resume.letter ?? { to: "", greeting: "", body: "", closing: "" };

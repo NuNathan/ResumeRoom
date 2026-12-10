@@ -14,7 +14,7 @@ import { Logo, Menu, Toaster, cx, toast } from "./ui";
 export { useApp };
 
 /** The name typed on the create-account form, kept until the emailed link signs them in. */
-export const PENDING_NAME_KEY = "longlist:pending-name";
+export const PENDING_NAME_KEY = "resume-room:pending-name";
 
 /** Sign out, then leave the app. */
 export function useSignOut() {
@@ -103,7 +103,7 @@ function TopBar({ state }: { state: AppState | null }) {
   return (
     <header className="sticky top-0 z-30 border-b border-rule bg-desk/90 backdrop-blur-md">
       <div className="mx-auto flex h-15 max-w-[90rem] items-center gap-3 px-4 sm:gap-6 sm:px-6">
-        <Link href="/library" className="rounded-sm" aria-label="Longlist, go to library">
+        <Link href="/library" className="rounded-sm" aria-label="Resume Room, go to library">
           <Logo />
         </Link>
         <Suspense fallback={<NavLinks />}>

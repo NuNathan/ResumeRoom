@@ -11,7 +11,7 @@ const mona = Mona_Sans({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Longlist", template: "%s | Longlist" },
+  title: { default: "Resume Room", template: "%s | Resume Room" },
   description: "Keep everything you've done in one place. Pick the best of it for each job and download a resume PDF.",
 };
 

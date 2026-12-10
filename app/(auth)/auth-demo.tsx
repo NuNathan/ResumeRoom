@@ -60,7 +60,7 @@ export function AuthDemo() {
 
   return (
     <aside
-      aria-label="How Longlist works"
+      aria-label="How Resume Room works"
       className="relative hidden overflow-hidden bg-desk px-14 py-16 lg:flex lg:flex-col xl:px-20"
     >
       <h2 className="display max-w-[14ch] text-5xl xl:text-7xl">Keep everything. Send the best of it.</h2>

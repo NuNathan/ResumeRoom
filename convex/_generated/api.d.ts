@@ -9,10 +9,18 @@
  */
 
 import type * as account from "../account.js";
+import type * as ai from "../ai.js";
+import type * as aiCost from "../aiCost.js";
+import type * as aiFit from "../aiFit.js";
+import type * as aiLog from "../aiLog.js";
+import type * as aiPlan from "../aiPlan.js";
+import type * as aiPrompt from "../aiPrompt.js";
+import type * as aiRun from "../aiRun.js";
 import type * as auth from "../auth.js";
 import type * as items from "../items.js";
 import type * as library from "../library.js";
 import type * as model from "../model.js";
+import type * as repairs from "../repairs.js";
 import type * as resumes from "../resumes.js";
 import type * as users from "../users.js";
 import type * as validators from "../validators.js";
@@ -25,10 +33,18 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   account: typeof account;
+  ai: typeof ai;
+  aiCost: typeof aiCost;
+  aiFit: typeof aiFit;
+  aiLog: typeof aiLog;
+  aiPlan: typeof aiPlan;
+  aiPrompt: typeof aiPrompt;
+  aiRun: typeof aiRun;
   auth: typeof auth;
   items: typeof items;
   library: typeof library;
   model: typeof model;
+  repairs: typeof repairs;
   resumes: typeof resumes;
   users: typeof users;
   validators: typeof validators;
@@ -65,4 +81,5 @@ export declare const components: {
   authEmail: import("@convex-dev/auth/components/email/_generated/component.js").ComponentApi<"authEmail">;
   authPassword: import("@convex-dev/auth/components/password/_generated/component.js").ComponentApi<"authPassword">;
   resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;
+  rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
 };

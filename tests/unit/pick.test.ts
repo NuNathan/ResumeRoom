@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { baselinePicks, copyPicks, estimateLines, pickForJob, trimOnce } from "@/lib/pick";
+import { baselinePicks, copyPicks, estimateLines, pickForJob, trimOnce, withYourLines } from "@/lib/pick";
 import { sampleItems } from "@/lib/seed";
 import type { Pick } from "@/lib/types";
 import { education, experience, link, project, skill, summary } from "../helpers/items";
@@ -47,11 +47,48 @@ describe("pickForJob (the stand-in for AI)", () => {
   });
 });
 
+describe("withYourLines", () => {
+  const order = ["a", "b", "c", "d"];
+  test("without lines of yours, it's just the new AI pick, or nothing", () => {
+    expect(withYourLines({ by: "ai" }, { bullets: ["a"], reason: "R" }, order)).toEqual({ by: "ai", bullets: ["a"], reason: "R" });
+    expect(withYourLines({ by: "ai", bullets: ["a"] }, undefined, order)).toBeUndefined();
+    expect(withYourLines(undefined, undefined, order)).toBeUndefined();
+  });
+
+  test("picked again, it keeps your lines alongside the new ones, in the item's order", () => {
+    expect(withYourLines({ by: "ai", yours: ["c"] }, { bullets: ["d", "a"], reason: "R" }, order)).toEqual({
+      by: "ai",
+      bullets: ["a", "c", "d"],
+      yours: ["c"],
+      reason: "R",
+    });
+    // Every line between them is stored as "every line".
+    expect(withYourLines({ by: "ai", yours: ["b", "c"] }, { bullets: ["a", "d"] }, order)).toMatchObject({ bullets: undefined, yours: ["b", "c"] });
+  });
+
+  test("left out, the item stays with just your lines, as yours", () => {
+    expect(withYourLines({ by: "ai", yours: ["d", "b"] }, undefined, order)).toEqual({ by: "you", bullets: ["b", "d"] });
+  });
+
+  test("lines that no longer exist don't count", () => {
+    expect(withYourLines({ by: "ai", yours: ["gone"] }, undefined, order)).toBeUndefined();
+  });
+});
+
 describe("trimOnce", () => {
   test("never removes or changes your own picks", () => {
     const items = [experience({ lines: ["a", "b", "c", "d", "e"] }), project(), project()];
     const yours: Record<string, Pick> = Object.fromEntries(items.map((i) => [i.id, { by: "you" as const }]));
     expect(trimOnce(items, yours, "", "")).toBeNull();
+  });
+
+  test("leaves lines you added under an AI pick", () => {
+    const job = experience({ lines: ["a", "b", "c", "d"] });
+    const [a, b, c, d] = job.bullets.map((x) => x.id);
+    let picks: Record<string, Pick> = { [job.id]: { by: "ai", bullets: [a, b, c, d], yours: [c, d] } };
+    for (let next = trimOnce([job], picks, "", ""); next; next = trimOnce([job], picks, "", "")) picks = next;
+    // It trims the AI's own lines only; then, to drop the item, it leaves yours as yours.
+    expect(picks[job.id].bullets).toEqual(expect.arrayContaining([c, d]));
   });
 
   test("first shortens the longest AI-picked job, keeping its order", () => {

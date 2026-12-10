@@ -52,7 +52,7 @@ describe("a plain-text resume (ATS style)", () => {
         end: "2020-12",
         bullets: ["Shipped the first mobile app, rated 4.8 in the App Store", "Built the design system used across three products"],
       },
-      { kind: "education", degree: "Bachelor of Fine Arts in Design", school: "University of Texas at Austin", location: undefined, start: undefined, end: "2018", bullets: [] },
+      { kind: "education", degree: "Bachelor of Fine Arts", major: "Design", school: "University of Texas at Austin", location: undefined, start: undefined, end: "2018", bullets: [] },
       ...["Figma", "Sketch", "Prototyping", "User Research", "Usability Testing"].map((name) => ({ kind: "skill", name, group: "Skills" })),
       ...["English", "Spanish"].map((name) => ({ kind: "skill", name, group: "Languages" })),
       { kind: "certification", name: "Google UX Design Certificate", issuer: "", date: "2020", url: undefined },
@@ -96,7 +96,7 @@ describe("a LinkedIn profile, pasted", () => {
   test("the About section is the summary; skills split on middots", () => {
     expect(items.find((i) => i.kind === "summary")).toMatchObject({ text: expect.stringMatching(/^I build reliable payment systems/) });
     expect(items.filter((i) => i.kind === "skill").map((i) => "name" in i && i.name)).toEqual(["Go", "Kotlin", "PostgreSQL", "Kafka", "Kubernetes"]);
-    expect(items.find((i) => i.kind === "education")).toMatchObject({ degree: "BA (Mod), Computer Science", school: "Trinity College Dublin", start: "2013", end: "2017" });
+    expect(items.find((i) => i.kind === "education")).toMatchObject({ degree: "BA (Mod)", major: "Computer Science", school: "Trinity College Dublin", start: "2013", end: "2017" });
   });
 });
 
@@ -115,7 +115,7 @@ describe("a compact resume with one line per entry", () => {
         case "project":
           return `project: ${i.name} — ${i.subtitle} ${i.url ?? ""} ${i.start ?? ""}`.trim();
         case "education":
-          return `school: ${i.degree} @ ${i.school} ${i.end}`;
+          return `school: ${i.degree} | ${i.major} @ ${i.school} ${i.end}`;
         case "achievement":
           return `award: ${i.title} ${i.date}`;
         case "skill":
@@ -131,8 +131,8 @@ describe("a compact resume with one line per entry", () => {
       "job: Research Assistant @ Stanford University [2019-09–2021-06]",
       "project: Citibike Forecast — LSTM model predicting dock availability https://github.com/alexkim/citibike",
       "project: Budget Buddy — personal finance tracker in React Native  2020",
-      "school: M.S. Statistics @ Stanford University 2021",
-      "school: B.A. Economics @ UC Berkeley 2019",
+      "school: M.S. | Statistics @ Stanford University 2021",
+      "school: B.A. | Economics @ UC Berkeley 2019",
       "skill: Languages/Python",
       "skill: Languages/R",
       "skill: Languages/SQL",
@@ -144,5 +144,45 @@ describe("a compact resume with one line per entry", () => {
       "award: Kaggle Competition Silver Medal 2020",
       "link: https://github.com/alexkim",
     ]);
+  });
+});
+
+describe("remote, hybrid and on-site", () => {
+  const jobs = (text: string) => parseResume(linesFromText(text)).items.filter((i) => i.kind === "experience");
+
+  test("on a line of its own, in any case, it's the location, not a line of the job", () => {
+    const [job] = jobs(`Pat Lee
+pat@example.com
+
+EXPERIENCE
+Software Engineer, Acme
+Jan 2021 – Present
+remote
+• Built the billing API
+• Cut deploy time in half`);
+    expect(job).toMatchObject({ role: "Software Engineer", org: "Acme", location: "Remote" });
+    expect(plain([job])[0]).toMatchObject({ bullets: ["Built the billing API", "Cut deploy time in half"] });
+  });
+
+  test("after a city, it goes at the end of the location", () => {
+    const [job] = jobs(`Pat Lee
+pat@example.com
+
+EXPERIENCE
+Data Analyst | Globex | Toronto, ON | hybrid | 2018 – 2020
+• Made dashboards`);
+    expect(job).toMatchObject({ org: "Globex", location: "Toronto, ON · Hybrid" });
+    expect(plain([job])[0]).toMatchObject({ bullets: ["Made dashboards"] });
+  });
+
+  test("written after the company", () => {
+    const [job] = jobs(`Pat Lee
+pat@example.com
+
+EXPERIENCE
+Engineer, Initech - remote
+2016 – 2018
+• Kept the lights on`);
+    expect(job).toMatchObject({ role: "Engineer", org: "Initech", location: "Remote" });
   });
 });
