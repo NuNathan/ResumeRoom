@@ -383,6 +383,19 @@ Style:
 
 Each reason is shown next to the item. Write it to the applicant, short and specific, like "Shows the payments work the post asks for".`;
 
+/**
+ * A prompt in parts, the ones that change least first. Claude caches a prompt's start, so each
+ * part can end in a cache breakpoint: a later request that starts with the same parts reads
+ * them from the cache at a tenth of the price or less. `promptText` gives it as one text.
+ */
+export type PromptParts = string[];
+export const promptText = (parts: PromptParts) => parts.join("\n\n");
+
+/**
+ * What Haiku is asked, in parts for caching: the library (the same for every job the applicant
+ * applies to, while they keep its style), then the job and company (the same when it picks
+ * again), then this request.
+ */
 export function pickPrompt(input: {
   target: Target;
   job?: JobSummary;
@@ -401,22 +414,21 @@ export function pickPrompt(input: {
   compact?: ResumeFit;
   /** Section names, in the order they print. */
   order: string[];
-}): string {
+}): PromptParts {
   const f = input.fit;
   const c = input.compact;
-  return `<job>
+  return [
+    `<library>
+${input.library}
+</library>`,
+    `<job>
 ${jobText(input.target, input.job)}
 </job>
 
 <company>
 ${companyText(input.company)}
-</company>
-
-<library>
-${input.library}
-</library>
-
-${
+</company>`,
+    `${
   input.theirs.length
     ? `The applicant already picked these themselves, and they stay on the resume whatever you choose: ${input.theirs.join(", ")}. Leave room for them and don't pick them again.`
     : "The applicant hasn't picked anything themselves yet."
@@ -437,7 +449,8 @@ ${
 Sections print in this order: ${input.order.join(", ")}. Within a section, newest first.
 </page>
 
-Choose what goes on the resume.`;
+Choose what goes on the resume.`,
+  ];
 }
 
 function pageLimit(pages: number, f: ResumeFit) {
@@ -504,6 +517,10 @@ export const LETTER_SYSTEM = `You write cover letters in the applicant's own voi
 - Avoid stock phrases ("I am thrilled", "passionate", "leverage", "synergy", "I believe I would be a great fit") and don't repeat the resume line by line.
 - Write in the first person, in the language of the job post.`;
 
+/**
+ * What Sonnet is asked, in parts for caching: the applicant, job and company (the same for every
+ * letter for this resume), then the resume (the same when it rewrites), then this request.
+ */
 export function letterPrompt(input: {
   name: string;
   target: Target;
@@ -516,8 +533,9 @@ export function letterPrompt(input: {
   fromLibrary?: boolean;
   /** How much fits on one page, for this letter's style and paper. */
   fit: LetterFit;
-}): string {
-  return `<applicant>${input.name || "(name not given)"}</applicant>
+}): PromptParts {
+  return [
+    `<applicant>${input.name || "(name not given)"}</applicant>
 
 <job>
 ${jobText(input.target, input.job)}
@@ -525,9 +543,7 @@ ${jobText(input.target, input.job)}
 
 <company>
 ${companyText(input.company)}
-</company>
-
-${
+</company>`,
     input.fromLibrary
       ? `<library>
 ${input.resume || "(the library is empty)"}
@@ -536,16 +552,15 @@ ${input.resume || "(the library is empty)"}
 The resume for this job is being chosen from this library while you write, so you don't know exactly what's on it. Draw on the two or three things in the library that best answer what the job requires.`
       : `<resume>
 ${input.resume || "(nothing picked yet)"}
-</resume>`
-  }
-${input.notes.trim() ? `\nThe applicant asks: <request>${input.notes.trim()}</request>\n` : ""}${
-    input.current?.trim()
-      ? `\nTheir current draft, to improve on rather than copy:\n<draft>\n${input.current.trim()}\n</draft>\n`
-      : ""
-  }
-One page holds a body of about ${input.fit.words} words (${input.fit.lines} lines of ${input.fit.lineChars} characters) in this letter's style and paper, around the greeting and closing. Write ${input.fit.words < 380 ? `at most ${input.fit.words - 20}` : "250 to 380"} words.
+</resume>`,
+    `${input.notes.trim() ? `The applicant asks: <request>${input.notes.trim()}</request>\n\n` : ""}${
+      input.current?.trim()
+        ? `Their current draft, to improve on rather than copy:\n<draft>\n${input.current.trim()}\n</draft>\n\n`
+        : ""
+    }One page holds a body of about ${input.fit.words} words (${input.fit.lines} lines of ${input.fit.lineChars} characters) in this letter's style and paper, around the greeting and closing. Write ${input.fit.words < 380 ? `at most ${input.fit.words - 20}` : "250 to 380"} words.
 
-Write the cover letter.`;
+Write the cover letter.`,
+  ];
 }
 
 /* ---------------------------------------------------------------- streaming */

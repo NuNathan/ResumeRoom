@@ -9,6 +9,7 @@ import { useAuthActions } from "@convex-dev/auth/react";
 import { api } from "@/convex/_generated/api";
 import { AppContext, ensureProfile, registerClient, useApp, type AppData } from "@/lib/store";
 import type { AppState, Item, Resume } from "@/lib/types";
+import { PlansDialog } from "./plans";
 import { Logo, Menu, Toaster, cx, toast } from "./ui";
 
 export { useApp };
@@ -201,7 +202,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TopBar state={state} />
       {/* Always render the page; it shows its own placeholder until the data loads (see useApp). */}
       <main id="main">
-        <AppContext value={data}>{children}</AppContext>
+        <AppContext value={data}>
+          {children}
+          <PlansDialog />
+        </AppContext>
       </main>
       <Toaster />
     </>

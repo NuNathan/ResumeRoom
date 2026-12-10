@@ -7,6 +7,7 @@ import { plural } from "@/lib/format";
 import { errorMessage, startLetter } from "@/lib/store";
 import type { AiLive, AiRun, CoverLetter, Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
+import { PlanNote, showPlans } from "./plans";
 import { CompanyNotes, JobNotes, RunSteps, Thinking, Warning } from "./ai-notes";
 import { planFor, settledRun, writesLetter } from "@/convex/aiPlan";
 import { Button, Field, cx, toast } from "./ui";
@@ -69,7 +70,12 @@ export function CoverLetterEditor({
     setBefore(letter ?? null);
     setStarting(true);
     try {
-      if ((await startLetter(resume.id, notes)) === "off") {
+      const started = await startLetter(resume.id, notes);
+      if (started === "plan") {
+        setStarting(false);
+        showPlans();
+      }
+      if (started === "off") {
         setStarting(false);
         toast("AI isn't set up on this server, so this starts from the template.");
         if (!letter) onChange(starterLetter(state, resume));
@@ -152,6 +158,7 @@ function Draft({ letter }: { letter: CoverLetter }) {
 
 /** "Anything AI should mention?" with the button that starts it. */
 function AskAi({ label, onWrite, hint }: { label: string; onWrite: (notes: string) => void; hint: string }) {
+  const { account } = useApp();
   const [notes, setNotes] = useState("");
   return (
     <div className="grid gap-3">
@@ -177,6 +184,7 @@ function AskAi({ label, onWrite, hint }: { label: string; onWrite: (notes: strin
           {label}
         </button>
         <p className="min-w-0 flex-1 basis-48 text-sm text-ink-2">{hint}</p>
+        <PlanNote billing={account.billing} />
       </div>
     </div>
   );

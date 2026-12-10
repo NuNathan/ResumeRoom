@@ -35,6 +35,7 @@ import {
   pagesFor,
   resumeLines,
   pickPrompt,
+  type PromptParts,
   resolvePicks,
   resumeText,
   streamedField,
@@ -335,6 +336,8 @@ type ClaudeCounts = {
   output_tokens?: number | null;
   cache_read_input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
+  /** The cache writes by lifetime. */
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
 };
 type ClaudeUsage = ClaudeCounts & {
   output_tokens_details?: { thinking_tokens?: number | null } | null;
@@ -357,6 +360,7 @@ function claudeUsage(asked: string, m?: { model?: string; usage?: unknown; stop_
       output: part.output_tokens ?? 0,
       cacheRead: part.cache_read_input_tokens ?? 0,
       cacheWrite: part.cache_creation_input_tokens ?? 0,
+      cacheWrite1h: part.cache_creation?.ephemeral_1h_input_tokens ?? 0,
     };
     const cost = costOf(part.model, t);
     usage.inputTokens += t.input;
@@ -652,6 +656,23 @@ type Prepared = { target: Target; job?: JobSummary; company?: CompanyResearch };
 type Context = NonNullable<FunctionReturnType<typeof internal.ai.context>>;
 type Live = ReturnType<typeof liveWriter>;
 
+/*
+ * Prompt caching. Claude caches the start of a prompt up to each breakpoint; a request that
+ * starts the same way within the cache's lifetime reads that part at a tenth of the price or
+ * less (writing it costs a quarter more, or double for the hour-long cache). The prompts put
+ * what changes least first: see pickPrompt and letterPrompt. Below 512 tokens, nothing caches.
+ */
+type Ttl = "5m" | "1h";
+const breakpoint = (ttl: Ttl) => ({ type: "ephemeral" as const, ...(ttl === "1h" && { ttl: "1h" as const }) });
+
+/**
+ * The parts as text blocks, each but the last ending in a breakpoint with its lifetime. An
+ * hour-long breakpoint must come before any 5-minute one.
+ */
+function cachedParts(parts: PromptParts, ttls: Ttl[]) {
+  return parts.map((text, n) => ({ type: "text" as const, text, ...(n < ttls.length && { cache_control: breakpoint(ttls[n]) }) }));
+}
+
 /** Haiku chooses what goes on the resume, streaming its thinking and picks. */
 async function choose(client: Anthropic, m: Meter, live: Live, data: Context, prep: Prepared, pages: number) {
   const a = aliases(data.items);
@@ -671,11 +692,14 @@ async function choose(client: Anthropic, m: Meter, live: Live, data: Context, pr
     // A readable summary of its thinking, to show while it works.
     thinking: { type: "adaptive", display: "summarized" },
     output_config: { effort: "high", format: zodOutputFormat(PicksOutput) },
-    system: PICK_SYSTEM,
+    // The instructions are the same for everyone, so they stay cached while anyone uses AI.
+    system: [{ type: "text", text: PICK_SYSTEM, cache_control: breakpoint("1h") }],
     messages: [
       {
         role: "user",
-        content: pickPrompt({
+        // The library, for the hour: applying to several jobs reads it again for each. The job
+        // and company, for 5 minutes: picking again for the same job reads those too.
+        content: cachedParts(pickPrompt({
           ...prep,
           library: libraryText(data.items, a, fit, compact),
           theirs,
@@ -685,7 +709,7 @@ async function choose(client: Anthropic, m: Meter, live: Live, data: Context, pr
           style: TEMPLATES[data.template].label,
           compact,
           order: data.order,
-        }),
+        }), ["1h", "5m"]),
       },
     ],
   });
@@ -768,11 +792,14 @@ async function write(
     fallbacks: "default",
     thinking: { type: "adaptive", display: "summarized" },
     output_config: { effort: "high", format: betaZodOutputFormat(LetterOutput) },
+    // Too short to cache on its own: it's cached with the job, below.
     system: LETTER_SYSTEM,
     messages: [
       {
         role: "user",
-        content: letterPrompt({
+        // The job and company, then the resume: rewriting the letter within 5 minutes reads
+        // both from the cache.
+        content: cachedParts(letterPrompt({
           name: data.name,
           ...prep,
           resume: resumeText(data.items, picks),
@@ -781,7 +808,7 @@ async function write(
           fromLibrary,
           // The letter has its own style, which may differ from the resume's.
           fit: letterFit(data.letterTemplate, data.paper),
-        }),
+        }), ["5m", "5m"]),
       },
     ],
   });

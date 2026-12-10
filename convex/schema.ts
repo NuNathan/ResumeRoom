@@ -102,6 +102,11 @@ export default defineSchema({
     companyResearch: v.optional(companyResearch),
     /** The latest AI run, so its progress shows on every open tab. */
     ai: v.optional(aiRun),
+    /**
+     * AI picks were paid for here without a letter, so the next AI letter is part of that
+     * application and costs nothing. Cleared once a letter is written.
+     */
+    letterIncluded: v.optional(v.boolean()),
     updatedAt: v.number(),
   }).index("by_userId_and_updatedAt", ["userId", "updatedAt"]),
 
@@ -141,7 +146,9 @@ export default defineSchema({
   aiCallLogs: defineTable(aiCallLog).index("by_run", ["run"]),
 
   /*
-   * Payment, ready for a monthly Stripe subscription. Nothing reads or writes these yet.
+   * Payment: monthly Stripe plans that pay for AI. Stripe's own records (customers,
+   * subscriptions, invoices, webhook events) live in the @convex-dev/stripe component's tables;
+   * these hold what the app needs to decide who can use AI.
    */
 
   /** The tiers on offer. Edited in the dashboard; what's charged is the Stripe price. */
@@ -184,12 +191,12 @@ export default defineSchema({
     periodStart: v.number(),
     /** The billing date: when this period ends, the card is charged and `runsUsed` starts again. */
     billingDate: v.number(),
-    /** Admin override: unlimited AI runs without paying. */
+    /** Admin override: unlimited AI runs without paying. `npx convex run billing:setUnlimited`. */
     unlimited: v.boolean(),
     /** Why `unlimited` was given, and by whom. */
     unlimitedNote: v.optional(v.string()),
 
-    /* Stripe. Set by the checkout and kept up to date by its webhooks. */
+    /* Stripe. Set at checkout and kept up to date by its webhooks (convex/http.ts). */
     /** The Stripe Customer (cus_...). Made once, at their first checkout, and kept after they cancel. */
     stripeCustomerId: v.optional(v.string()),
     /** The Stripe Subscription (sub_...). */
@@ -205,15 +212,6 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
-
-  /** Stripe webhook events already handled. Stripe can deliver one more than once; apply it once. */
-  stripeEvents: defineTable({
-    /** The event's id (evt_...). */
-    eventId: v.string(),
-    /** "customer.subscription.updated" and the like. */
-    type: v.string(),
-    receivedAt: v.number(),
-  }).index("by_eventId", ["eventId"]),
 
   /** One row per item on a resume. */
   picks: defineTable({

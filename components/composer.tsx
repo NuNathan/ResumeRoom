@@ -13,6 +13,7 @@ import { pickForJob, trimOnce, withYourLines, type PickResult } from "@/lib/pick
 import { errorMessage, setPicks, startReadJob, startTailor, updateResume, useAiLive, type ResumePatch } from "@/lib/store";
 import type { AiLive, AiRun, ContactField, Item, ItemKind, ItemOf, Paper, Pick, Resume, SectionKind, Template } from "@/lib/types";
 import { useApp } from "./app-shell";
+import { PlanNote, showPlans } from "./plans";
 import { ScaledSheet, type Fill } from "./resume-sheet";
 import { SizeControl } from "./size-control";
 import { DEFAULT_SIZE, sameSize, type SheetSize } from "@/lib/size";
@@ -221,6 +222,11 @@ function Composer({ resume }: { resume: Resume }) {
     setAi({ status: "starting", task: "tailor" });
     try {
       const started = await startTailor(resume.id, alsoLetter);
+      if (started === "plan") {
+        setAi({ status: "idle" });
+        setUndoTo(null);
+        showPlans();
+      }
       if (started === "off") {
         setAi({ status: "matching", step: 0 });
         if (alsoLetter) {
@@ -244,6 +250,7 @@ function Composer({ resume }: { resume: Resume }) {
       if (started !== "started") setAi({ status: "idle" });
       if (started === "off") toast("Reading job posts isn't set up on this server.");
       if (started === "current") toast("This job post has already been read.");
+      if (started === "plan") showPlans();
     } catch (e) {
       toast(errorMessage(e, "Couldn't start reading the job post. Check your connection and try again."));
       setAi({ status: "idle" });
@@ -722,6 +729,7 @@ function JobPanel({
   onOpenLetter: () => void;
   onUndo: (() => void) | null;
 }) {
+  const { account } = useApp();
   const t = resume.target;
   const working = ai.status === "starting" || run?.status === "running";
   const company = t.company.trim();
@@ -903,6 +911,7 @@ function JobPanel({
                   : "Add the job post or a link to it first for the best picks."}
             </p>
             {alsoLetter}
+            <PlanNote billing={account.billing} />
           </div>
         )}
         {resume.jobSummary?.note && !working && <Warning text={resume.jobSummary.note} />}

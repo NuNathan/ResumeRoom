@@ -4,6 +4,7 @@ import { components, internal } from "./_generated/api";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { cleanText, getProfile, requireUser } from "./model";
+import { billingSummary } from "./billing";
 import { sampleState } from "../lib/seed";
 import type { ItemData } from "./validators";
 
@@ -15,7 +16,8 @@ export const info = query({
     if (userId === null) return null;
     const user = await ctx.db.get("users", userId);
     const email = await ctx.runQuery(components.authEmail.verifiedEmails.getPrimaryEmail, { userId });
-    return { signUpMethod: user?.signUpMethod ?? null, email };
+    // Their plan and AI use this month: null without a plan.
+    return { signUpMethod: user?.signUpMethod ?? null, email, billing: await billingSummary(ctx, userId) };
   },
 });
 

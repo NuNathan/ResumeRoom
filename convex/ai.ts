@@ -1,4 +1,4 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { DAY, RateLimiter } from "@convex-dev/rate-limiter";
 import { components, internal } from "./_generated/api";
@@ -7,6 +7,7 @@ import { env, internalMutation, internalQuery, mutation, query, type MutationCtx
 import { LIMITS, cleanText, clearLive, getOwned, getProfile, itemBullets, requireUser, resumePicks, toClientItem, touchResume, writePicks } from "./model";
 import { RUN_TIMEOUT, TIMED_OUT, chooseCompany, jobUrl, planFor } from "./aiPlan";
 import { logRunStart } from "./aiLog";
+import { canUseAi, giveBack, takeRuns } from "./billing";
 import type { LibraryItem } from "./aiPrompt";
 import { UNTITLED, aiLive, cleanMaxPages, aiPick, aiStep, companyResearch, coverLetter, jobSummary, template, type PicksArg } from "./validators";
 import { cleanLetter } from "./resumes";
@@ -42,25 +43,49 @@ type Task = "job" | "tailor" | "letter";
 /** Which agents are set up: Gemini reads and researches, Claude picks and writes. */
 const keys = () => ({ gemini: !!env.GEMINI_API_KEY, claude: !!env.ANTHROPIC_API_KEY });
 
-async function begin(ctx: MutationCtx, id: Id<"resumes">, task: Task, withLetter = false) {
+/** AI can't start for now: why, for the person. */
+type Refusal = { refused: string };
+type Begun = { userId: Id<"users">; run: string; gemini: boolean };
+
+async function begin(
+  ctx: MutationCtx,
+  id: Id<"resumes">,
+  task: Task,
+  withLetter = false,
+): Promise<"off" | "current" | "plan" | Refusal | Begun> {
   const userId = await requireUser(ctx);
   const resume = await getOwned(ctx, userId, "resumes", id);
   const { gemini, claude } = keys();
   if (task === "job" ? !gemini : !claude) return "off" as const;
+  // Refusals are answers, not errors: Convex logs every error to the browser's console, and
+  // these are everyday. Nothing may be written before them, since an answer isn't rolled back.
   if (resume.ai?.status === "running" && Date.now() - resume.ai.startedAt < RUN_TIMEOUT)
-    throw new ConvexError("AI is already working on this resume. It takes a minute or two.");
+    return { refused: "AI is already working on this resume. It takes a minute or two." };
   // The link only matters when it's what gets read: pasted text is read instead.
   if (!resume.target.posting.trim() && jobUrl(resume.target.url) === null)
-    throw new ConvexError("The job post link doesn't look right. Check it, or clear it and paste the post instead.");
+    return { refused: "The job post link doesn't look right. Check it, or clear it and paste the post instead." };
   const plan = planFor(task, resume.target, resume, gemini, withLetter);
   if (plan.length === 0) return "current" as const;
-  const limit = await rateLimiter.limit(ctx, "ai", { key: userId });
-  if (!limit.ok) {
-    const minutes = Math.max(1, Math.ceil(limit.retryAfter / 60_000));
-    throw new ConvexError(`You've used AI a lot today. Try again in ${minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`}.`);
+  // One AI application: "Let AI choose" costs one and covers the resume's next AI letter. Any
+  // rewrite costs another. Reading the job post is part of the application and costs nothing.
+  const letterIncluded = !!resume.letterIncluded;
+  const cost = task === "tailor" || (task === "letter" && !letterIncluded) ? 1 : 0;
+  const allowed = await canUseAi(ctx, userId, cost);
+  if (allowed === "plan") return "plan" as const;
+  if (!allowed.unlimited) {
+    // The last check: a refused limit takes nothing from the bucket.
+    const limit = await rateLimiter.limit(ctx, "ai", { key: userId });
+    if (!limit.ok) {
+      const minutes = Math.max(1, Math.ceil(limit.retryAfter / 60_000));
+      return { refused: `You've used AI a lot today. Try again in ${minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`}.` };
+    }
   }
+  const taken = await takeRuns(ctx, userId, cost);
   const run = runId();
-  await ctx.db.patch("resumes", id, { ai: { id: run, task, status: "running", plan, step: plan[0], startedAt: Date.now() } });
+  await ctx.db.patch("resumes", id, {
+    ai: { id: run, task, status: "running", plan, step: plan[0], startedAt: Date.now(), bill: { runs: taken, letterIncluded } },
+    letterIncluded: task === "tailor" ? !withLetter : task === "letter" ? false : letterIncluded,
+  });
   await clearLive(ctx, id);
   await logRunStart(ctx, resume, run, task, plan);
   // If the run dies without reporting back (a timeout, a restart), end it so the page doesn't
@@ -77,14 +102,26 @@ export const expire = internalMutation({
     const resume = await current(ctx, resumeId, run);
     if (!resume?.ai) return null;
     await ctx.db.patch("resumes", resumeId, { ai: { ...resume.ai, status: "error", error: TIMED_OUT } });
+    await refund(ctx, resume);
     await clearLive(ctx, resumeId);
     await ctx.runMutation(internal.aiLog.endRun, { resumeId, run });
     return null;
   },
 });
 
-/** "off" when the agents for this aren't set up; "current" when there's nothing new to read. */
-const started = v.union(v.literal("started"), v.literal("off"), v.literal("current"));
+/**
+ * "off" when the agents for this aren't set up; "current" when there's nothing new to read;
+ * "plan" when the person needs a plan, or a bigger one, to use AI; `{ refused }` when it can't
+ * start for now, with why.
+ */
+const started = v.union(
+  v.literal("started"),
+  v.literal("off"),
+  v.literal("current"),
+  v.literal("plan"),
+  /** AI can't start for now, and why, to show the person. */
+  v.object({ refused: v.string() }),
+);
 
 /** Read the job post (at its link, or as pasted) and research the company. */
 export const readJob = mutation({
@@ -92,7 +129,7 @@ export const readJob = mutation({
   returns: started,
   handler: async (ctx, { id }) => {
     const run = await begin(ctx, id, "job");
-    if (typeof run === "string") return run;
+    if (typeof run === "string" || "refused" in run) return run;
     await ctx.scheduler.runAfter(0, internal.aiRun.readJob, { userId: run.userId, resumeId: id, run: run.run });
     return "started";
   },
@@ -108,7 +145,7 @@ export const tailor = mutation({
   returns: started,
   handler: async (ctx, { id, letter = false }) => {
     const run = await begin(ctx, id, "tailor", letter);
-    if (typeof run === "string") return run;
+    if (typeof run === "string" || "refused" in run) return run;
     await ctx.scheduler.runAfter(0, internal.aiRun.tailor, {
       userId: run.userId,
       resumeId: id,
@@ -126,7 +163,7 @@ export const writeLetter = mutation({
   returns: started,
   handler: async (ctx, { id, notes }) => {
     const run = await begin(ctx, id, "letter");
-    if (typeof run === "string") return run;
+    if (typeof run === "string" || "refused" in run) return run;
     await ctx.scheduler.runAfter(0, internal.aiRun.letter, {
       userId: run.userId,
       resumeId: id,
@@ -209,6 +246,14 @@ export const context = internalQuery({
 });
 
 /** The resume, if this run is still the current one. */
+/** A failed run costs nothing: give back its run, and the letter the resume had included. */
+async function refund(ctx: MutationCtx, resume: Doc<"resumes">) {
+  const bill = resume.ai?.bill;
+  if (!bill) return;
+  await giveBack(ctx, resume.userId, bill.runs, resume.ai!.startedAt);
+  await ctx.db.patch("resumes", resume._id, { letterIncluded: bill.letterIncluded });
+}
+
 async function current(ctx: MutationCtx, resumeId: Id<"resumes">, run: string): Promise<Doc<"resumes"> | null> {
   const resume = await ctx.db.get("resumes", resumeId);
   return resume && resume.ai?.id === run && resume.ai.status === "running" ? resume : null;
@@ -285,6 +330,7 @@ export const fail = internalMutation({
     const resume = await current(ctx, resumeId, run);
     if (!resume?.ai) return null;
     await ctx.db.patch("resumes", resumeId, { ai: { ...resume.ai, status: "error", error } });
+    await refund(ctx, resume);
     await clearLive(ctx, resumeId);
     return null;
   },

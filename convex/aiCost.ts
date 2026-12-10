@@ -13,7 +13,7 @@ type Rates = {
   output: number;
   /** Reading a cached prompt prefix. */
   cacheRead: number;
-  /** Writing one (5-minute cache: 1.25 times input). */
+  /** Writing one to the 5-minute cache (1.25 times input). The hour-long cache costs twice input. */
   cacheWrite: number;
   /** Per search the model runs (Gemini's Google Search grounding), in dollars. */
   search?: number;
@@ -47,6 +47,8 @@ export type Tokens = {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** How much of `cacheWrite` went to the hour-long cache. */
+  cacheWrite1h?: number;
   searches?: number;
 };
 
@@ -63,6 +65,8 @@ export function costOf(model: string, t: Tokens): number | null {
   if (!base) return null;
   const prompt = t.input + t.cacheRead + t.cacheWrite;
   const r = base.long && prompt > base.long.over ? base.long.rates : base;
-  const tokens = t.input * r.input + t.output * r.output + t.cacheRead * r.cacheRead + t.cacheWrite * r.cacheWrite;
+  const hour = Math.min(t.cacheWrite1h ?? 0, t.cacheWrite);
+  const tokens =
+    t.input * r.input + t.output * r.output + t.cacheRead * r.cacheRead + (t.cacheWrite - hour) * r.cacheWrite + hour * 2 * r.input;
   return tokens / 1_000_000 + (t.searches ?? 0) * (base.search ?? 0);
 }

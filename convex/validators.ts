@@ -185,6 +185,11 @@ export const aiRun = v.object({
   /** Why the cover letter written alongside the picks didn't come, when it didn't. */
   letterError: v.optional(v.string()),
   startedAt: v.number(),
+  /**
+   * What the run cost: the AI applications taken from the plan, and whether the resume had a
+   * letter included beforehand. A run that fails gives both back.
+   */
+  bill: v.optional(v.object({ runs: v.number(), letterIncluded: v.boolean() })),
 });
 export type AiRun = Infer<typeof aiRun>;
 

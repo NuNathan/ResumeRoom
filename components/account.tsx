@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/email-password";
-import { clearLibrary, errorMessage, loadSampleData } from "@/lib/store";
+import { clearLibrary, confirmCheckout, errorMessage, loadSampleData } from "@/lib/store";
+import type { Billing } from "@/lib/types";
 import { plural } from "@/lib/format";
 import { useApp, useSignOut } from "./app-shell";
+import { PlanChoices, day, useStripeLink } from "./plans";
 import { Button, ConfirmDialog, Field, toast } from "./ui";
 
 export function Account() {
@@ -37,6 +40,8 @@ export function Account() {
         </dl>
         {!google && <ChangePassword />}
       </section>
+
+      <PlanSection billing={state.account.billing} />
 
       <section aria-labelledby="data-h" className="mt-6 rounded-paper bg-sheet p-6 shadow-paper sm:p-8">
         <h2 id="data-h" className="display-semi text-xl">
@@ -184,5 +189,93 @@ function ChangePassword() {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Your plan and AI use this month, or the plans to choose from. */
+function PlanSection({ billing }: { billing: Billing | null | undefined }) {
+  const search = useSearchParams();
+  const justPaid = search.get("checkout") === "done";
+  const session = search.get("session");
+  const { busy, checkout, manage } = useStripeLink();
+
+  // Back from checkout: start the plan from it straight away, without waiting for Stripe's
+  // webhook. Once is enough; if it can't, the webhook still will.
+  const confirmed = useRef(false);
+  const waiting = justPaid && !!session && billing !== undefined && !billing?.paying;
+  useEffect(() => {
+    if (!waiting || confirmed.current) return;
+    confirmed.current = true;
+    confirmCheckout(session!).catch(() => {});
+  }, [waiting, session]);
+
+  return (
+    <section id="plan" aria-labelledby="plan-h" className="mt-6 scroll-mt-20 rounded-paper bg-sheet p-6 shadow-paper sm:p-8">
+      <h2 id="plan-h" className="display-semi text-xl">
+        Plan
+      </h2>
+      {billing?.unlimited ? (
+        <p className="mt-2 text-sm">Unlimited AI on this account.</p>
+      ) : billing?.paying ? (
+        <>
+          <p className="mt-2 text-sm">
+            <span className="font-semibold">{billing.plan?.name ?? "Your plan"}</span>: {billing.runsPerMonth} AI applications a
+            month.
+          </p>
+          <div className="mt-4">
+            <div className="flex justify-between text-sm">
+              <span>
+                {billing.runsUsed} of {billing.runsPerMonth} used
+              </span>
+              <span className="text-ink-2">
+                {billing.cancelAtPeriodEnd ? `Plan ends ${day(billing.billingDate)}` : `Starts again ${day(billing.billingDate)}`}
+              </span>
+            </div>
+            <div
+              role="meter"
+              aria-label="AI applications used this month"
+              aria-valuemin={0}
+              aria-valuemax={billing.runsPerMonth}
+              aria-valuenow={billing.runsUsed}
+              className="mt-2 h-2 overflow-hidden rounded-full bg-desk-2"
+            >
+              <div
+                className="h-full rounded-full bg-ink"
+                style={{ width: `${Math.min(100, (billing.runsUsed / Math.max(1, billing.runsPerMonth)) * 100)}%` }}
+              />
+            </div>
+          </div>
+          {billing.status === "past_due" && (
+            <p role="alert" className="mt-4 text-sm text-red">
+              Stripe couldn&apos;t take the last payment. Update your card to keep using AI.
+            </p>
+          )}
+          <div className="mt-5">
+            <Button disabled={busy !== null} onClick={manage}>
+              {busy === "portal" ? "Opening…" : "Manage subscription"}
+            </Button>
+            <p className="mt-2 text-sm text-ink-2">Change plan, update your card, see invoices or cancel, on Stripe.</p>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 text-sm text-ink-2">
+            {justPaid
+              ? "Thanks! Your plan starts as soon as Stripe confirms the payment, usually within a few seconds."
+              : "Everything is free except AI. A plan lets AI choose what goes on each resume and write your cover letters."}
+          </p>
+          <PlanChoices busy={busy} onChoose={checkout} />
+          {billing?.customer && (
+            <Button variant="ghost" className="mt-3" disabled={busy !== null} onClick={manage}>
+              Past invoices
+            </Button>
+          )}
+        </>
+      )}
+      <p className="mt-5 border-t border-rule pt-4 text-xs text-ink-2">
+        One AI application is &ldquo;Let AI choose&rdquo; for a job, with its cover letter. Rewriting either uses another.
+        Reading the job post is free, and a run that fails doesn&apos;t count.
+      </p>
+    </section>
   );
 }

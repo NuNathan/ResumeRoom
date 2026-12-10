@@ -13,6 +13,10 @@ describe("estimated cost of a model call", () => {
   test("cache reads and writes have their own rates", () => {
     expect(costOf("claude-sonnet-5-5", { ...none, cacheRead: 1_000_000 })).toBeCloseTo(0.1);
     expect(costOf("claude-sonnet-5-5", { ...none, cacheWrite: 1_000_000 })).toBeCloseTo(2.5);
+    // Writing to the hour-long cache costs twice the input price.
+    expect(costOf("claude-sonnet-5-5", { ...none, cacheWrite: 1_000_000, cacheWrite1h: 1_000_000 })).toBeCloseTo(4);
+    // Part of a write to each: 30,000 tokens at $0.125, 20,000 at $0.20 per million.
+    expect(costOf("claude-haiku-5-5", { ...none, cacheWrite: 50_000, cacheWrite1h: 20_000 })).toBeCloseTo(0.00775, 6);
   });
 
   test("the longest matching name wins, so Sonnet 5.5 isn't priced as Sonnet 5", () => {

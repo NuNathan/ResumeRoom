@@ -15,6 +15,7 @@ import {
   libraryText,
   letterPrompt,
   pickPrompt,
+  promptText,
   resolvePicks,
   resumeText,
   toCompanyResearch,
@@ -255,7 +256,7 @@ describe("the library as Claude reads it", () => {
 
   test("the picker is told the page's room, the costs and the order sections print in", () => {
     const fit = resumeFit("compact", "a4");
-    const text = pickPrompt({ target: noJob, library: "", theirs: [], pages: 2, fit, style: "Compact", order: ["Skills", "Experience"] });
+    const text = promptText(pickPrompt({ target: noJob, library: "", theirs: [], pages: 2, fit, style: "Compact", order: ["Skills", "Experience"] }));
     expect(text).toContain(`Page limit: 2 pages, ${2 * fit.linesPerPage} lines in all.`);
     expect(text).toContain(`Each page holds ${fit.linesPerPage} lines.`);
     expect(text).toContain("Sections print in this order: Skills, Experience. Within a section, newest first.");
@@ -266,7 +267,7 @@ describe("the library as Claude reads it", () => {
     const fit = resumeFit("classic", "letter");
     const compact = resumeFit("compact", "letter");
     expect(compact.linesPerPage).toBeGreaterThan(fit.linesPerPage);
-    const text = pickPrompt({ target: noJob, library: "", theirs: [], pages: 1, fit, style: "Classic", compact, order: [] });
+    const text = promptText(pickPrompt({ target: noJob, library: "", theirs: [], pages: 1, fit, style: "Classic", compact, order: [] }));
     expect(text).toContain(`Page limit: one page, ${fit.linesPerPage} lines. That's the most it may take: use less when the relevant material is less.`);
     expect(text).toContain("The resume's style is Classic.");
     expect(text).toContain(`In Compact, the page limit is one page, ${compact.linesPerPage} lines. Each page holds ${compact.linesPerPage} lines.`);
@@ -290,9 +291,9 @@ describe("the library as Claude reads it", () => {
 
   test("the letter writer is told how many words fit on its page", () => {
     const base = { name: "Pat", target: noJob, resume: "", notes: "" };
-    expect(letterPrompt({ ...base, fit: { words: 400, lines: 27, lineChars: 93 } })).toContain("about 400 words (27 lines of 93 characters)");
-    expect(letterPrompt({ ...base, fit: { words: 400, lines: 27, lineChars: 93 } })).toContain("Write 250 to 380 words.");
-    expect(letterPrompt({ ...base, fit: { words: 300, lines: 20, lineChars: 80 } })).toContain("Write at most 280 words.");
+    expect(promptText(letterPrompt({ ...base, fit: { words: 400, lines: 27, lineChars: 93 } }))).toContain("about 400 words (27 lines of 93 characters)");
+    expect(promptText(letterPrompt({ ...base, fit: { words: 400, lines: 27, lineChars: 93 } }))).toContain("Write 250 to 380 words.");
+    expect(promptText(letterPrompt({ ...base, fit: { words: 300, lines: 20, lineChars: 80 } }))).toContain("Write at most 280 words.");
   });
 
   test("the resume text has only what's picked, and only the picked lines", () => {

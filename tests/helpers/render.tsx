@@ -1,5 +1,6 @@
 import { act, render, type RenderResult } from "@testing-library/react";
 import { Suspense, type ReactElement } from "react";
+import { PlansDialog } from "@/components/plans";
 import { Toaster } from "@/components/ui";
 import { AppContext, type AppData } from "@/lib/store";
 import type { AppState } from "@/lib/types";
@@ -9,13 +10,15 @@ function tree(ui: ReactElement, state: AppState) {
   return (
     <AppContext value={data}>
       <Suspense fallback={<p>Loading…</p>}>{ui}</Suspense>
+      <PlansDialog />
       <Toaster />
     </AppContext>
   );
 }
 
 /**
- * Render inside the app's data context, as the app shell provides it, with toasts visible.
+ * Render inside the app's data context, as the app shell provides it, with toasts and the plans
+ * window.
  * Pages suspend until their data is ready, so this waits for that.
  */
 export async function renderWithApp(ui: ReactElement, state: AppState) {

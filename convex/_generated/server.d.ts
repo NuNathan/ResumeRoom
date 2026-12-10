@@ -36,6 +36,8 @@ type Env = {
   readonly SENDER_EMAIL: string;
   readonly SENDER_NAME: string | undefined;
   readonly SITE_URL: string | undefined;
+  readonly STRIPE_SECRET_KEY: string | undefined;
+  readonly STRIPE_WEBHOOK_SECRET: string | undefined;
 };
 
 /**

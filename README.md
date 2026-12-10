@@ -15,6 +15,8 @@ The Convex deployment won't accept a push until these are set (`npx convex env s
 | `SITE_URL` | Where the frontend is served. Emailed links point here. Defaults to `http://localhost:3000`. |
 | `GEMINI_API_KEY` | Optional. A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Turns on reading job links and researching companies. |
 | `ANTHROPIC_API_KEY` | Optional. A Claude API key from [platform.claude.com](https://platform.claude.com). Turns on AI picks and AI cover letters. Without it, "Let AI choose" falls back to keyword matching in the browser, and the cover letter offers only the template. |
+| `STRIPE_SECRET_KEY` | Optional. A Stripe secret key (`sk_test_...` while testing). Turns on paid plans. Without it, the account page says plans aren't available yet. |
+| `STRIPE_WEBHOOK_SECRET` | Optional. The signing secret (`whsec_...`) of the Stripe webhook below. Without it, Stripe's news about payments is refused, so plans never start. |
 
 Production needs its own values (`npx convex env set --prod ...`), with `SITE_URL` set to the real domain.
 
@@ -77,12 +79,58 @@ names are in `convex/aiPrompt.ts`, and which steps a run needs is decided in `co
 - Some job sites (LinkedIn, Indeed) block automated readers. With nothing else to go on, a run stops there and asks
   for the post's text, rather than picking or writing from the job title alone.
 - **Picks and letter together.** If the picks fail, the letter being written alongside is stopped and not saved.
+- **Prompt caching.** Claude caches the start of a prompt, and a request that starts the same way reads it back at a
+  tenth of the price or less. So the prompts put what changes least first (`pickPrompt` and `letterPrompt` in
+  `convex/aiPrompt.ts`, breakpoints in `convex/aiRun.ts`):
+  - **Haiku (picks):** its instructions and your library, kept for an hour, so applying to several jobs in a sitting
+    reads them back; then the job and company, kept for 5 minutes, for picking again.
+  - **Sonnet (letters):** the job and company, then the resume, kept for 5 minutes, for rewrites. Its instructions
+    alone are under the 512 tokens needed to cache.
+  - The run log's cache columns show whether it's working. The Gemini prompts are mostly the job post itself, which
+    differs every time, so there's nothing to cache there.
 - **Run log.** Every run gets a row in `aiRunLogs` (task, plan, the job as it was, status, time taken, and totals),
   and every model call one in `aiCallLogs` (agent, model asked for and model that answered, tokens in and out,
   thinking, cache reads and writes, Gemini searches and pages read, time to first token, time taken, and an
   estimated cost). Look in the dashboard's Data tab, or run `npx convex run aiLog:recent '{"limit": 5}'` (also
   takes `userId` or `resumeId`). Costs are estimates from the list prices in `convex/aiCost.ts`. What a run found
   isn't copied: it stays on the resume its `resumeId` points to.
+
+## Payments
+
+AI is part of a monthly plan, paid through Stripe; everything else is free. The plans are in `PLANS` in
+`convex/billing.ts`: Starter $5 CAD for 50 AI applications a month, Plus $10 for 100, Pro $20 for 200.
+
+**Setup** (once per deployment, test mode first):
+
+1. `npx convex env set STRIPE_SECRET_KEY sk_test_...`
+2. `npx convex run billing:setupStripe` creates a product and monthly price for each plan, and the customer
+   portal (switch plans, cancel at the end of the month, update the card, see invoices), and saves the price ids in
+   the `plans` table. Running it again reuses what's there. After changing `PLANS`, run it again.
+   Each product gets the tax code for software as a service for personal use (`txcd_10103000`), which Stripe
+   needs when Managed Payments is on (the default for new accounts).
+3. In Stripe, at dashboard.stripe.com/test/webhooks (Workbench → Webhooks), add the endpoint `https://<deployment>.convex.site/stripe/webhook` with
+   the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`. Then
+   `npx convex env set STRIPE_WEBHOOK_SECRET whsec_...` with its signing secret.
+
+**What counts.** "Let AI choose" uses 1, and its letter, written at the same time or afterwards from the Cover
+letter tab, is included. Every other letter, and every rewrite, uses 1. Reading a job post on its own is free, but
+needs a plan. A run that fails gives its use back.
+
+**State.** Stripe's customers and subscriptions are mirrored by the `@convex-dev/stripe` component. Each person's
+`billing` row holds what the app needs: their plan, runs per month and runs used, the billing date (when the count
+resets) and the Stripe ids. It's updated from the webhook (`syncSubscription`), which reads the subscription fresh
+from Stripe each time, so events arriving out of order or twice do no harm. Paying statuses are active, trialing
+and past_due; a failed payment keeps AI on while Stripe retries.
+
+**Changing plans.** Moving up charges the difference straight away and gives the bigger allowance now; moving down
+waits for the billing date, so the unused part of a bigger plan isn't credited after its runs were used.
+
+**Back from checkout**, the account page starts the plan from the checkout itself (`confirmCheckout`), so it doesn't
+wait for the webhook; the webhook does the same, so a missed or late one does no harm.
+
+**Unlimited.** `npx convex run billing:setUnlimited '{"userId": "...", "unlimited": true, "note": "why"}'` gives an
+account unlimited AI without paying. It also skips the 40-a-day limit.
 
 ## Data model
 

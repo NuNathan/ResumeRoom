@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "@/convex/_generated/api";
-import { pickPrompt } from "@/convex/aiPrompt";
+import { pickPrompt, promptText } from "@/convex/aiPrompt";
 import { TIMED_OUT } from "@/convex/aiPlan";
 import { resumeFit } from "@/convex/aiFit";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -81,7 +81,8 @@ describe("starting", () => {
       plan: ["reading", "researching", "choosing"],
       step: "reading",
     });
-    await expect(alice.mutation(api.ai.writeLetter, { id, notes: "" })).rejects.toThrow(/already working/);
+    // An answer rather than an error, so nothing is logged to the browser's console.
+    expect(await alice.mutation(api.ai.writeLetter, { id, notes: "" })).toEqual({ refused: expect.stringMatching(/already working/) });
   });
 
   test("without Gemini, Claude works from what's there", async () => {
@@ -113,7 +114,7 @@ describe("starting", () => {
   test("a link that isn't one is caught before anything runs", async () => {
     const { alice } = await aiOn();
     const id = await create(alice, { ...noTarget, url: "not a link" });
-    await expect(alice.mutation(api.ai.readJob, { id })).rejects.toThrow(/link doesn't look right/);
+    expect(await alice.mutation(api.ai.readJob, { id })).toEqual({ refused: expect.stringMatching(/link doesn't look right/) });
   });
 
   test("a link is only checked when it's what gets read: pasted text is read instead", async () => {
@@ -154,7 +155,7 @@ describe("starting", () => {
       await alice.mutation(api.ai.tailor, { id });
       await t.mutation(internal.ai.fail, { resumeId: id, run: (await runOf(alice, id)).id, error: "x" });
     }
-    await expect(alice.mutation(api.ai.tailor, { id })).rejects.toThrow(/used AI a lot today/);
+    expect(await alice.mutation(api.ai.tailor, { id })).toEqual({ refused: expect.stringMatching(/used AI a lot today/) });
     expect(await bob.mutation(api.ai.tailor, { id: await newResume(bob) })).toBe("started");
   });
 });
@@ -276,7 +277,7 @@ describe("other results", () => {
   });
 
   test("Haiku is told which lines are yours", async () => {
-    const prompt = pickPrompt({
+    const prompt = promptText(pickPrompt({
       target: { role: "Engineer", company: "Acme", posting: "Go" },
       library: "",
       theirs: [],
@@ -285,7 +286,7 @@ describe("other results", () => {
       fit: resumeFit("classic", "letter"),
       style: "Classic",
       order: [],
-    });
+    }));
     expect(prompt).toContain("The applicant also added these lines themselves, under items picked for them before, and they stay too: i2.3.");
   });
 

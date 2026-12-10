@@ -220,7 +220,28 @@ export type Resume = {
 };
 
 /** How the signed-in person signs in. */
-export type Account = { email: string | null; signUpMethod: "emailPassword" | "google" | null };
+/** Someone's plan and their AI use this period. Null without a plan or an admin override. */
+export type Billing = {
+  /** Admin override: AI without a plan or a count. */
+  unlimited: boolean;
+  paying: boolean;
+  plan: { key: string; name: string } | null;
+  runsPerMonth: number;
+  runsUsed: number;
+  /** When the period ends and the count starts again, in ms. */
+  billingDate: number;
+  status: "incomplete" | "incomplete_expired" | "trialing" | "active" | "past_due" | "canceled" | "unpaid" | "paused" | null;
+  cancelAtPeriodEnd: boolean;
+  /** There's a Stripe customer, so the subscription can be managed. */
+  customer: boolean;
+};
+
+export type Account = {
+  email: string | null;
+  signUpMethod: "emailPassword" | "google" | null;
+  /** Missing until it loads (and in tests that don't set it). */
+  billing?: Billing | null;
+};
 
 export type AppState = {
   account: Account;

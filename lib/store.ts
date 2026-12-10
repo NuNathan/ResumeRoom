@@ -4,6 +4,7 @@ import { createContext, use, useContext } from "react";
 import { browser } from "react-dom";
 import { useQuery, type ConvexReactClient } from "convex/react";
 import type { OptimisticLocalStore } from "convex/browser";
+import { ConvexError } from "convex/values";
 import type { FunctionArgs } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -58,7 +59,9 @@ const bulletId = (id: string) => id as Id<"bullets">;
 /** Errors thrown with ConvexError carry a message meant for people. */
 export function errorMessage(e: unknown, fallback = "Something went wrong. Try again."): string {
   const data = (e as { data?: unknown })?.data;
-  return typeof data === "string" ? data : fallback;
+  if (typeof data === "string") return data;
+  const message = (data as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" ? message : fallback;
 }
 
 /* ---------- profile ---------- */
@@ -228,23 +231,34 @@ export function setDefaultResume(id: string | null) {
 
 /**
  * What starting AI says: "started" (progress and results arrive on the resume itself),
- * "off" (the agents for it aren't set up on this deployment) or "current" (nothing new to read).
+ * "off" (the agents for it aren't set up on this deployment), "current" (nothing new to read)
+ * or "plan" (the person needs a plan, or a bigger one, to use AI).
  */
-export type AiStart = "started" | "off" | "current";
+export type AiStart = "started" | "off" | "current" | "plan";
+
+/**
+ * When AI can't start for now (already working, a bad link, the daily limit), the server says so
+ * as an answer rather than an error, since Convex logs every server error to the console. Here
+ * it becomes an error again, for the page's usual "couldn't start" message.
+ */
+function orRefused(answer: AiStart | { refused: string }): AiStart {
+  if (typeof answer === "object") throw new ConvexError(answer.refused);
+  return answer;
+}
 
 /** Read the job post (at its link, or as pasted) and research the company. */
 export async function startReadJob(id: string): Promise<AiStart> {
-  return await convex().mutation(api.ai.readJob, { id: resumeId(id) });
+  return orRefused(await convex().mutation(api.ai.readJob, { id: resumeId(id) }));
 }
 
 /** Start AI choosing what goes on a resume. It reads the job first if it needs to. */
 export async function startTailor(id: string, withLetter = false): Promise<AiStart> {
-  return await convex().mutation(api.ai.tailor, { id: resumeId(id), ...(withLetter && { letter: true }) });
+  return orRefused(await convex().mutation(api.ai.tailor, { id: resumeId(id), ...(withLetter && { letter: true }) }));
 }
 
 /** Start AI writing a resume's cover letter. It replaces the current letter when it's done. */
 export async function startLetter(id: string, notes: string): Promise<AiStart> {
-  return await convex().mutation(api.ai.writeLetter, { id: resumeId(id), notes });
+  return orRefused(await convex().mutation(api.ai.writeLetter, { id: resumeId(id), notes }));
 }
 
 /**
@@ -256,6 +270,26 @@ export function useAiLive(id: string, running: boolean): AiLive | null {
 }
 
 /* ---------- account ---------- */
+
+/** The plans on offer, cheapest first. Undefined while loading. */
+export function usePlans() {
+  return useQuery(api.billing.plans);
+}
+
+/** Go to Stripe's checkout for a plan. Comes back to the account page. */
+export async function startCheckout(plan: string) {
+  window.location.assign(await convex().action(api.billing.checkout, { plan }));
+}
+
+/** Back from checkout: start the plan from it now, rather than waiting for Stripe's webhook. */
+export async function confirmCheckout(session: string) {
+  await convex().action(api.billing.confirmCheckout, { session });
+}
+
+/** Go to Stripe's page for changing plan, the card or cancelling. */
+export async function openBillingPortal() {
+  window.location.assign(await convex().action(api.billing.portal, {}));
+}
 
 export async function loadSampleData() {
   await convex().mutation(api.account.loadSample, {});

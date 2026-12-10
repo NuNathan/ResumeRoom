@@ -20,7 +20,7 @@ describe("signing up", () => {
   test("validating the email signs the person in and records how they signed up", async () => {
     const t = backend();
     const alice = await signUp(t, "alice@example.com", "Alice");
-    expect(await alice.query(api.account.info, {})).toEqual({ signUpMethod: "emailPassword", email: "alice@example.com" });
+    expect(await alice.query(api.account.info, {})).toEqual({ signUpMethod: "emailPassword", email: "alice@example.com", billing: null });
   });
 
   test("the first visit creates a profile with the sign-up name and the verified email", async () => {

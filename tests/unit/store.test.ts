@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConvexReactClient } from "convex/react";
-import { registerClient, updateResume } from "@/lib/store";
+import { errorMessage, registerClient, startTailor, updateResume } from "@/lib/store";
 import { sizeAt } from "@/lib/size";
 import type { Resume } from "@/lib/types";
 
@@ -36,3 +36,19 @@ describe("the resumes list, the moment a resume changes", () => {
     expect(listAfter(list, "older", { size: sizeAt(-1) })).toEqual(["newer", "older"]);
   });
 });
+
+describe("starting AI", () => {
+  const answering = (answer: unknown) => registerClient({ mutation: () => Promise.resolve(answer) } as unknown as ConvexReactClient);
+
+  test("a refusal comes back as the page's usual \"couldn't start\" error, with the server's reason", async () => {
+    answering({ refused: "AI is already working on this resume." });
+    const err = await startTailor("r1").catch((e: unknown) => e);
+    expect(errorMessage(err, "Couldn't start AI.")).toBe("AI is already working on this resume.");
+  });
+
+  test("other answers pass through", async () => {
+    answering("plan");
+    expect(await startTailor("r1")).toBe("plan");
+  });
+});
+

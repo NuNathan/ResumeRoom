@@ -5,6 +5,7 @@ import authEmail from "@convex-dev/auth/components/email/convex.config.js";
 import authPassword from "@convex-dev/auth/components/password/convex.config.js";
 import resend from "@convex-dev/resend/convex.config.js";
 import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
+import stripe from "@convex-dev/stripe/convex.config.js";
 
 const app = defineApp({
   env: {
@@ -28,6 +29,13 @@ const app = defineApp({
      * Without it, "Let AI choose" falls back to keyword matching in the browser and AI letters are off.
      */
     ANTHROPIC_API_KEY: v.optional(v.string()),
+    /**
+     * Stripe, for the monthly plans that pay for AI. The secret key (sk_test_... or sk_live_...)
+     * and the signing secret of the webhook endpoint at <deployment>.convex.site/stripe/webhook.
+     * Without them, nobody can subscribe; AI still works for accounts given unlimited use.
+     */
+    STRIPE_SECRET_KEY: v.optional(v.string()),
+    STRIPE_WEBHOOK_SECRET: v.optional(v.string()),
   },
 });
 
@@ -36,5 +44,6 @@ app.use(authEmail);
 app.use(authPassword);
 app.use(resend);
 app.use(rateLimiter);
+app.use(stripe);
 
 export default app;

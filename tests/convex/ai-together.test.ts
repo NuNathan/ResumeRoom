@@ -12,7 +12,10 @@ import { DEFAULT_SIZE, sizeAt, type SheetSize } from "@/lib/size";
  * is still being written. Each fake stream can be held part way, and the log records the order.
  */
 
-type Body = { system: string; messages: { content: string }[] };
+type Block = { type: string; text: string; cache_control?: { type: string; ttl?: string } };
+type Body = { system: string | Block[]; messages: { content: Block[] }[] };
+/** The prompt's text, its blocks joined as the model reads them. */
+const textOf = (blocks: Block[]) => blocks.map((b) => b.text).join("\n\n");
 
 const fake = vi.hoisted(() => ({
   log: [] as string[],
@@ -25,6 +28,8 @@ const fake = vi.hoisted(() => ({
   holdLetter: async () => {},
   /** What each was asked. */
   asked: {} as Record<string, string>,
+  /** The requests as sent, for checking where the cache breakpoints are. */
+  bodies: {} as Record<string, Body>,
   /** What each reports it used, at the end. The letter fell back to Opus 4.8 part way. */
   usage: {
     picks: {
@@ -88,14 +93,16 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => {
       Object.assign(this, {
         messages: {
           stream: (body: Body) => {
-            fake.asked.picks = body.messages[0].content;
+            fake.asked.picks = textOf(body.messages[0].content);
+            fake.bodies.picks = body;
             return stream("picks", () => fake.picks, () => fake.holdPicks(), () => "end_turn");
           },
         },
         beta: {
           messages: {
             stream: (body: Body) => {
-              fake.asked.letter = body.messages[0].content;
+              fake.asked.letter = textOf(body.messages[0].content);
+              fake.bodies.letter = body;
               return stream("letter", () => fake.letter, () => fake.holdLetter(), () => fake.letterStop);
             },
           },
@@ -121,7 +128,7 @@ vi.mock("@google/genai", async (importOriginal) => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
-  Object.assign(fake, { log: [], letterStop: "end_turn", holdPicks: async () => {}, holdLetter: async () => {}, asked: {} });
+  Object.assign(fake, { log: [], letterStop: "end_turn", holdPicks: async () => {}, holdLetter: async () => {}, asked: {}, bodies: {} });
 });
 
 /** Wait until `done()` holds, for up to three seconds. */
@@ -208,6 +215,28 @@ describe("choosing and writing the cover letter together", () => {
     expect(writer).toMatchObject({ model: "claude-sonnet-5-5", servedBy: "claude-opus-4-8", fellBack: true, outputTokens: 1_000 });
     expect(writer.costUsd).toBeCloseTo(0.013 + 0.0425);
     expect(log.costUsd).toBeCloseTo(0.002 + 0.013 + 0.0425);
+  });
+
+  test("both prompts are cached where they repeat: the library across jobs, the job and resume across tries", async () => {
+    const { t, args } = await startTogether();
+    await t.action(internal.aiRun.tailor, args);
+    const marks = (blocks: Block[]) => blocks.map((b) => b.cache_control?.ttl ?? (b.cache_control ? "5m" : null));
+
+    const picks = fake.bodies.picks;
+    // The instructions are the same for everyone; then the library, then the job, then the request.
+    expect(marks(picks.system as Block[])).toEqual(["1h"]);
+    const [library, job, request] = picks.messages[0].content;
+    expect(marks(picks.messages[0].content)).toEqual(["1h", "5m", null]);
+    expect(library.text).toMatch(/^<library>/);
+    expect(job.text).toMatch(/^<job>/);
+    expect(request.text).toContain("Page limit:");
+
+    const letter = fake.bodies.letter;
+    // Too short to cache alone, so it's cached with the job.
+    expect(typeof letter.system).toBe("string");
+    expect(marks(letter.messages[0].content)).toEqual(["5m", "5m", null]);
+    expect(letter.messages[0].content[0].text).toMatch(/^<applicant>/);
+    expect(letter.messages[0].content[2].text).toContain("One page holds");
   });
 
   test("a letter that doesn't come is reported, and the picks stay", async () => {

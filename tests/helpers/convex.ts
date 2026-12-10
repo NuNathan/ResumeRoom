@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { registerCore, sessionIdentity } from "@convex-dev/auth/test";
 import { registerEmail, registerResendStub, sentEmails } from "@convex-dev/auth/components/email/test";
 import { registerPassword } from "@convex-dev/auth/components/password/test";
@@ -65,12 +66,40 @@ export async function signUp(t: Backend, email: string, name = "") {
 
 export type Client = Awaited<ReturnType<typeof signUp>>;
 
-/** Two people with their own libraries, to check that neither can touch the other's data. */
-export async function twoPeople() {
+/**
+ * Two people with their own libraries, to check that neither can touch the other's data.
+ * Both are on a plan with plenty of AI runs, unless `plan` is false.
+ */
+export async function twoPeople({ plan = true }: { plan?: boolean } = {}) {
   const t = backend();
   const alice = await signUp(t, "alice@example.com", "Alice Example");
   const bob = await signUp(t, "bob@example.com", "Bob Example");
+  if (plan) for (const as of [alice, bob]) await subscribe(t, as);
   return { t, alice, bob };
+}
+
+/** The signed-in person's user id. */
+export async function userIdOf(as: Client): Promise<Id<"users">> {
+  const id = await as.run((ctx) => getAuthUserId(ctx));
+  if (!id) throw new Error("Not signed in.");
+  return id;
+}
+
+/** Put someone on a paying plan, as Stripe's webhook would, with `runsPerMonth` AI runs. */
+export async function subscribe(t: Backend, as: Client, runsPerMonth = 1000, used = 0) {
+  const userId = await userIdOf(as);
+  await t.run(async (ctx) => {
+    const key = `test-${runsPerMonth}`;
+    const plan =
+      (await ctx.db.query("plans").withIndex("by_key", (q) => q.eq("key", key)).unique())?._id ??
+      (await ctx.db.insert("plans", { key, name: "Test", runsPerMonth, priceCents: 500, currency: "cad", stripePriceId: `price_${key}`, active: true, order: 0 }));
+    const now = Date.now();
+    const fields = { userId, paying: true, planId: plan, runsPerMonth, runsUsed: used, periodStart: now - 1000, billingDate: now + 30 * 86_400_000, unlimited: false, subscriptionStatus: "active" as const, updatedAt: now };
+    const row = await ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    if (row) await ctx.db.patch("billing", row._id, fields);
+    else await ctx.db.insert("billing", fields);
+  });
+  return userId;
 }
 
 /* ---------------------------------------------------------------- data builders */

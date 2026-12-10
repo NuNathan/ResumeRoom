@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { baselinePicks, copyPicks } from "@/lib/pick";
 import { createResume, errorMessage, startLetter, startReadJob } from "@/lib/store";
+import { showPlans } from "./plans";
 import { MAX_PAGES, UNTITLED } from "@/convex/validators";
 import { useApp } from "./app-shell";
 import { Dialog, Field, Segmented, cx, toast } from "./ui";
@@ -39,7 +40,8 @@ function NewResumeForm() {
   async function writeLetter(id: string) {
     try {
       const started = await startLetter(id, "");
-      if (started === "off") toast("AI isn't set up on this server, so there's no letter yet. Start one from the template on the Cover letter tab.");
+      if (started === "plan") showPlans();
+      else if (started === "off") toast("AI isn't set up on this server, so there's no letter yet. Start one from the template on the Cover letter tab.");
       else toast("AI is writing your cover letter. It'll be on the Cover letter tab in a minute.");
     } catch (e) {
       toast(errorMessage(e, "Couldn't start writing the cover letter. Try again from the Cover letter tab."));

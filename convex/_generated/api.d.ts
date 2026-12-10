@@ -17,6 +17,8 @@ import type * as aiPlan from "../aiPlan.js";
 import type * as aiPrompt from "../aiPrompt.js";
 import type * as aiRun from "../aiRun.js";
 import type * as auth from "../auth.js";
+import type * as billing from "../billing.js";
+import type * as http from "../http.js";
 import type * as items from "../items.js";
 import type * as library from "../library.js";
 import type * as model from "../model.js";
@@ -41,6 +43,8 @@ declare const fullApi: ApiFromModules<{
   aiPrompt: typeof aiPrompt;
   aiRun: typeof aiRun;
   auth: typeof auth;
+  billing: typeof billing;
+  http: typeof http;
   items: typeof items;
   library: typeof library;
   model: typeof model;
@@ -82,4 +86,5 @@ export declare const components: {
   authPassword: import("@convex-dev/auth/components/password/_generated/component.js").ComponentApi<"authPassword">;
   resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
+  stripe: import("@convex-dev/stripe/_generated/component.js").ComponentApi<"stripe">;
 };
