@@ -207,6 +207,10 @@ export default defineSchema({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     /** When it was canceled, in ms. */
     canceledAt: v.optional(v.number()),
+    /** When the subscription as stored here was read from Stripe, so an older read can't replace it. */
+    syncedAt: v.optional(v.number()),
+    /** Their newest Stripe Checkout (cs_...). A newer one stops it, so only one can be paid. */
+    checkoutSessionId: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index("by_userId", ["userId"])

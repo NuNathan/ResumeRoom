@@ -54,13 +54,20 @@ async function begin(
   withLetter = false,
 ): Promise<"off" | "current" | "plan" | Refusal | Begun> {
   const userId = await requireUser(ctx);
-  const resume = await getOwned(ctx, userId, "resumes", id);
+  let resume = await getOwned(ctx, userId, "resumes", id);
   const { gemini, claude } = keys();
   if (task === "job" ? !gemini : !claude) return "off" as const;
   // Refusals are answers, not errors: Convex logs every error to the browser's console, and
-  // these are everyday. Nothing may be written before them, since an answer isn't rolled back.
-  if (resume.ai?.status === "running" && Date.now() - resume.ai.startedAt < RUN_TIMEOUT)
-    return { refused: "AI is already working on this resume. It takes a minute or two." };
+  // these are everyday. Nothing of this run may be written before them, since an answer isn't
+  // rolled back.
+  if (resume.ai?.status === "running") {
+    if (Date.now() - resume.ai.startedAt < RUN_TIMEOUT)
+      return { refused: "AI is already working on this resume. It takes a minute or two." };
+    // Out of time, but its `expire` hasn't run yet. End it now, as `expire` would: replaced
+    // first, it would never give back what it cost.
+    await timeOut(ctx, resume);
+    resume = (await ctx.db.get("resumes", id))!;
+  }
   // The link only matters when it's what gets read: pasted text is read instead.
   if (!resume.target.posting.trim() && jobUrl(resume.target.url) === null)
     return { refused: "The job post link doesn't look right. Check it, or clear it and paste the post instead." };
@@ -100,14 +107,19 @@ export const expire = internalMutation({
   returns: v.null(),
   handler: async (ctx, { resumeId, run }) => {
     const resume = await current(ctx, resumeId, run);
-    if (!resume?.ai) return null;
-    await ctx.db.patch("resumes", resumeId, { ai: { ...resume.ai, status: "error", error: TIMED_OUT } });
-    await refund(ctx, resume);
-    await clearLive(ctx, resumeId);
-    await ctx.runMutation(internal.aiLog.endRun, { resumeId, run });
+    if (resume?.ai) await timeOut(ctx, resume);
     return null;
   },
 });
+
+/** End a running run that's out of time, giving back what it cost. */
+async function timeOut(ctx: MutationCtx, resume: Doc<"resumes">) {
+  const ai = resume.ai!;
+  await ctx.db.patch("resumes", resume._id, { ai: { ...ai, status: "error", error: TIMED_OUT } });
+  await refund(ctx, resume);
+  await clearLive(ctx, resume._id);
+  await ctx.runMutation(internal.aiLog.endRun, { resumeId: resume._id, run: ai.id });
+}
 
 /**
  * "off" when the agents for this aren't set up; "current" when there's nothing new to read;
@@ -350,6 +362,8 @@ export const finish = internalMutation({
         ...(note && { note: cleanText(note, 600) }),
         ...(letterError && { letterError: cleanText(letterError, 600) }),
       },
+      // The picks came but the letter paid for with them didn't: the next AI letter is still included.
+      ...(letterError && { letterIncluded: true }),
     });
     await clearLive(ctx, resumeId);
     return null;

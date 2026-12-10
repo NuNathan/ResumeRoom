@@ -105,7 +105,8 @@ AI is part of a monthly plan, paid through Stripe; everything else is free. The 
 1. `npx convex env set STRIPE_SECRET_KEY sk_test_...`
 2. `npx convex run billing:setupStripe` creates a product and monthly price for each plan, and the customer
    portal (switch plans, cancel at the end of the month, update the card, see invoices), and saves the price ids in
-   the `plans` table. Running it again reuses what's there. After changing `PLANS`, run it again.
+   the `plans` table. Running it again reuses what's there. After changing `PLANS`, run it again: a changed price makes a new
+   Stripe price, and people already on the old one keep their tier (each price carries its tier in its metadata).
    Each product gets the tax code for software as a service for personal use (`txcd_10103000`), which Stripe
    needs when Managed Payments is on (the default for new accounts).
 3. In Stripe, at dashboard.stripe.com/test/webhooks (Workbench → Webhooks), add the endpoint `https://<deployment>.convex.site/stripe/webhook` with
@@ -119,9 +120,19 @@ needs a plan. A run that fails gives its use back.
 
 **State.** Stripe's customers and subscriptions are mirrored by the `@convex-dev/stripe` component. Each person's
 `billing` row holds what the app needs: their plan, runs per month and runs used, the billing date (when the count
-resets) and the Stripe ids. It's updated from the webhook (`syncSubscription`), which reads the subscription fresh
-from Stripe each time, so events arriving out of order or twice do no harm. Paying statuses are active, trialing
-and past_due; a failed payment keeps AI on while Stripe retries.
+resets) and the Stripe ids. It's updated from the webhook (`syncFromStripe`), which reads the subscription fresh
+from Stripe each time. Several syncs can run at once (one checkout sends two webhooks, and the account page
+confirms it too), so `syncSubscription` keeps the newest read: an older one, a period that goes backwards, or a
+status Stripe can't return to is ignored. Paying statuses are active, trialing and past_due; a failed payment keeps
+AI on while Stripe retries.
+
+**One plan per person.** Checkout refuses while Stripe has a subscription for the person that hasn't ended: a live
+one, or an unpaid or paused one that could still come back (they're sent to Manage subscription to settle it). One
+whose first payment never went through is canceled, and its invoice voided, so checkout can go ahead. Each new
+checkout is saved on the `billing` row, and saving stops the one before it, so of several checkouts (two tabs, or an
+earlier try) only the newest can be paid. If a second live subscription still turns up, the one in use stays and
+the sync refunds the other's last payment and cancels it (`undoSubscription`). It's logged as a warning. If Stripe
+refuses a step, the webhook fails and Stripe retries it. Refunds use the reason "duplicate".
 
 **Changing plans.** Moving up charges the difference straight away and gives the bigger allowance now; moving down
 waits for the billing date, so the unused part of a bigger plan isn't credited after its runs were used.

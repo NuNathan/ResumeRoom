@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { RUN_TIMEOUT } from "@/convex/aiPlan";
 import { backend, noTarget, resume, signUp, subscribe, twoPeople, userIdOf, type Backend, type Client } from "../helpers/convex";
 
 /*
@@ -10,30 +11,139 @@ import { backend, noTarget, resume, signUp, subscribe, twoPeople, userIdOf, type
  * the plan in step with the subscription.
  */
 
-/** What the fake Stripe returns: checkout sessions and subscriptions, by id. */
-const stripeData = vi.hoisted(() => ({ sessions: {} as Record<string, object>, subscriptions: {} as Record<string, object> }));
+/** A Stripe object in the fake: an id and whatever fields the code reads. */
+type Fake = { id: string; status?: string; [field: string]: unknown };
+
+/**
+ * What the fake Stripe holds, by id. `whileCreating` runs while checkout makes its session, to act
+ * out what happens meanwhile; `refunds` records each refund made.
+ */
+const stripeData = vi.hoisted(() => ({
+  sessions: {} as Record<string, Fake>,
+  subscriptions: {} as Record<string, Fake>,
+  invoices: {} as Record<string, Fake>,
+  invoicePayments: {} as Record<string, Fake>,
+  refunds: [] as (Fake & { amount: number; idempotencyKey?: string })[],
+  whileCreating: null as null | (() => void | Promise<void>),
+  made: 0,
+}));
 
 vi.mock("stripe", async (importOriginal) => {
   const real = await importOriginal<typeof import("stripe")>();
-  const found = (of: Record<string, object>) => async (id: string) => {
-    if (!of[id]) throw new Error(`No such object: ${id}`);
-    return of[id];
+  const found = (of: () => Record<string, Fake>) => async (id: string) => {
+    if (!of()[id]) throw new Error(`No such object: ${id}`);
+    return of()[id];
   };
+  /** Move an object from one status to another, as Stripe refuses to from any other. */
+  const move = (of: () => Record<string, Fake>, from: string[], to: string) => async (id: string) => {
+    const x = of()[id];
+    if (!x || !from.includes(x.status!)) throw new Error(`${id} is ${x?.status}, not ${from.join(" or ")}`);
+    x.status = to;
+    return x;
+  };
+  const refundsOf = (p: { payment_intent?: string; charge?: string }) =>
+    stripeData.refunds.filter((r) => (p.payment_intent ? r.payment_intent === p.payment_intent : r.charge === p.charge));
   class Stripe extends real.default {
     constructor(...args: ConstructorParameters<typeof real.default>) {
       super(...args);
       Object.assign(this, {
-        checkout: { sessions: { retrieve: found(stripeData.sessions) } },
-        subscriptions: { retrieve: found(stripeData.subscriptions) },
+        checkout: {
+          sessions: {
+            retrieve: found(() => stripeData.sessions),
+            expire: move(() => stripeData.sessions, ["open"], "expired"),
+          },
+        },
+        subscriptions: {
+          retrieve: found(() => stripeData.subscriptions),
+          // Pages of `limit`; without a status, canceled ones are left out, as Stripe does.
+          list: async ({ customer, status, limit = 10, starting_after }: { customer: string; status?: string; limit?: number; starting_after?: string }) => {
+            const all = Object.values(stripeData.subscriptions).filter((x) => x.customer === customer && (status === "all" || x.status !== "canceled"));
+            const from = starting_after ? all.findIndex((x) => x.id === starting_after) + 1 : 0;
+            return { data: all.slice(from, from + limit), has_more: from + limit < all.length };
+          },
+          cancel: move(() => stripeData.subscriptions, ["active", "trialing", "past_due", "unpaid", "paused", "incomplete"], "canceled"),
+        },
+        invoices: {
+          retrieve: found(() => stripeData.invoices),
+          voidInvoice: move(() => stripeData.invoices, ["open"], "void"),
+        },
+        invoicePayments: {
+          list: async ({ invoice, status }: { invoice: string; status?: string }) => ({
+            data: Object.values(stripeData.invoicePayments).filter((p) => p.invoice === invoice && (!status || p.status === status)),
+          }),
+        },
+        refunds: {
+          list: async (p: { payment_intent?: string; charge?: string }) => ({ data: refundsOf(p) }),
+          create: async (p: { payment_intent?: string; charge?: string }, options?: { idempotencyKey?: string }) => {
+            const again = stripeData.refunds.find((r) => options?.idempotencyKey && r.idempotencyKey === options.idempotencyKey);
+            if (again) return again;
+            const payment = Object.values(stripeData.invoicePayments).find((x) => {
+              const of = x.payment as { payment_intent?: string; charge?: string };
+              return p.payment_intent ? of.payment_intent === p.payment_intent : of.charge === p.charge;
+            });
+            const left = ((payment?.amount_paid as number) ?? 0) - refundsOf(p).reduce((n, r) => n + r.amount, 0);
+            if (left <= 0) throw new Error("charge_already_refunded");
+            const refund = { id: `re_${stripeData.refunds.length + 1}`, status: "succeeded", amount: left, ...p, idempotencyKey: options?.idempotencyKey };
+            stripeData.refunds.push(refund);
+            return refund;
+          },
+        },
       });
     }
   }
   return { ...real, default: Stripe };
 });
 
+/** The Stripe component's checkout: Alice is always customer cus_alice, and each session is new and open. */
+vi.mock("@convex-dev/stripe", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@convex-dev/stripe")>();
+  class StripeSubscriptions {
+    async getOrCreateCustomer() {
+      return { customerId: "cus_alice", isNew: false };
+    }
+    async createCheckoutSession(_ctx: unknown, args: { customerId: string }) {
+      const id = `cs_${++stripeData.made}`;
+      stripeData.sessions[id] = { id, customer: args.customerId, mode: "subscription", status: "open", subscription: null };
+      await stripeData.whileCreating?.();
+      return { sessionId: id, url: `https://checkout.stripe.test/${id}` };
+    }
+  }
+  return { ...real, StripeSubscriptions };
+});
+
+/** A subscription in the fake Stripe, on the Starter price unless `over` says otherwise. */
+function stripeSubscription(id: string, userId: string, status: string, over: Partial<Fake> = {}): Fake {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    id,
+    status,
+    customer: "cus_alice",
+    metadata: { userId },
+    start_date: now,
+    cancel_at_period_end: false,
+    cancel_at: null,
+    canceled_at: null,
+    latest_invoice: null,
+    items: { data: [{ price: { id: "price_1" }, current_period_start: now, current_period_end: now + 30 * 86_400 }] },
+    ...over,
+  };
+}
+
+/** A paid invoice for `subscription`, paid with one PaymentIntent. */
+function paidInvoice(id: string, subscription: string, amount = 500) {
+  stripeData.invoices[id] = { id, status: "paid", subscription };
+  stripeData.invoicePayments[`inpay_${id}`] = { id: `inpay_${id}`, invoice: id, status: "paid", amount_paid: amount, payment: { type: "payment_intent", payment_intent: `pi_${id}` } };
+  return id;
+}
+
 beforeEach(() => {
   stripeData.sessions = {};
   stripeData.subscriptions = {};
+  stripeData.invoices = {};
+  stripeData.invoicePayments = {};
+  stripeData.refunds = [];
+  stripeData.whileCreating = null;
+  stripeData.made = 0;
   vi.stubEnv("GEMINI_API_KEY", "gm-test");
   vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
 });
@@ -41,6 +151,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 const posting = { ...noTarget, company: "Acme", posting: "Build dashboards in React." };
@@ -181,6 +292,30 @@ describe("on a plan", () => {
     expect(await used(t, userId)).toBe(1);
   });
 
+  test("when the picks come but the letter written with them fails, the next AI letter is still included", async () => {
+    const { t, alice, id, userId } = await onPlan();
+    await alice.mutation(api.ai.tailor, { id, letter: true });
+    expect(await used(t, userId)).toBe(1);
+    await t.mutation(internal.ai.finish, { resumeId: id, run: (await resume(alice, id)).ai!.id, letterError: "Claude is busy right now." });
+    await alice.mutation(api.ai.writeLetter, { id, notes: "" });
+    expect(await used(t, userId)).toBe(1);
+  });
+
+  test("a run out of time that hasn't been ended yet gives back its run when a new one replaces it", async () => {
+    const { t, alice, id, userId } = await onPlan();
+    await alice.mutation(api.ai.tailor, { id });
+    const stuck = (await resume(alice, id)).ai!.id;
+    expect(await used(t, userId)).toBe(1);
+    // Past its time, before its scheduled end has run.
+    vi.setSystemTime(Date.now() + RUN_TIMEOUT + 1000);
+    expect(await alice.mutation(api.ai.tailor, { id })).toBe("started");
+    expect(await used(t, userId)).toBe(1); // the stuck run's back, the new one's taken
+    // Its scheduled end, arriving late, gives nothing back twice.
+    await t.mutation(internal.ai.expire, { resumeId: id, run: stuck });
+    expect(await used(t, userId)).toBe(1);
+    expect((await resume(alice, id)).ai).toMatchObject({ status: "running" });
+  });
+
   test("the account page sees the plan and what's left", async () => {
     const { alice } = await onPlan(100, 7);
     expect((await alice.query(api.account.info, {}))?.billing).toMatchObject({
@@ -218,8 +353,10 @@ describe("Stripe's subscription, kept in step", () => {
     id?: string;
     status?: "active" | "trialing" | "past_due" | "canceled" | "unpaid" | "incomplete";
     priceId?: string;
+    planKey?: string;
     periodStart?: number;
     cancelAtPeriodEnd?: boolean;
+    fetchedAt?: number;
   }) {
     const start = a.periodStart ?? Date.UTC(2026, 11, 1);
     return {
@@ -231,8 +368,12 @@ describe("Stripe's subscription, kept in step", () => {
       periodStart: start,
       periodEnd: start + 31 * 86_400_000,
       cancelAtPeriodEnd: a.cancelAtPeriodEnd ?? false,
+      ...(a.planKey && { planKey: a.planKey }),
+      // Each read newer than the last, unless a test says otherwise.
+      fetchedAt: a.fetchedAt ?? ++reads,
     };
   }
+  let reads = 1000;
 
   async function setup() {
     const t = backend();
@@ -298,6 +439,80 @@ describe("Stripe's subscription, kept in step", () => {
     expect(await t.run((ctx) => ctx.db.query("billing").take(5))).toEqual([]);
   });
 
+  test("a read older than the one kept changes nothing", async () => {
+    const { t, userId, billing } = await setup();
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { status: "active", fetchedAt: 200 }));
+    expect(await t.mutation(internal.billing.syncSubscription, sub(userId, { status: "incomplete", fetchedAt: 100 }))).toBe("ignored");
+    expect(await billing()).toMatchObject({ paying: true, status: "active" });
+  });
+
+  test("reads that overlap can't undo what Stripe never undoes", async () => {
+    const { t, userId, billing } = await setup();
+    // Incomplete only ever comes before active.
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { status: "active" }));
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { status: "incomplete" }));
+    expect(await billing()).toMatchObject({ paying: true, status: "active" });
+    // A period never goes back, so an older one neither moves the billing date nor restarts the count.
+    const jan = Date.UTC(2027, 0, 1);
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { periodStart: jan }));
+    await t.run(async (ctx) => {
+      const b = (await ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique())!;
+      await ctx.db.patch("billing", b._id, { runsUsed: 30 });
+    });
+    await t.mutation(internal.billing.syncSubscription, sub(userId));
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { periodStart: jan }));
+    expect(await billing()).toMatchObject({ runsUsed: 30, billingDate: jan + 31 * 86_400_000 });
+    // A canceled subscription stays canceled.
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { status: "canceled", periodStart: jan }));
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { status: "active", periodStart: jan }));
+    expect(await billing()).toMatchObject({ paying: false, status: "canceled" });
+  });
+
+  test("a second live subscription is a duplicate: the one in use stays, and the count doesn't start again", async () => {
+    const { t, userId, billing } = await setup();
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { id: "sub_1" }));
+    await t.run(async (ctx) => {
+      const b = (await ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique())!;
+      await ctx.db.patch("billing", b._id, { runsUsed: 30 });
+    });
+    expect(await t.mutation(internal.billing.syncSubscription, sub(userId, { id: "sub_2" }))).toBe("duplicate");
+    // Not live, it's only ignored.
+    expect(await t.mutation(internal.billing.syncSubscription, sub(userId, { id: "sub_3", status: "incomplete" }))).toBe("ignored");
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { id: "sub_1" }));
+    expect(await billing()).toMatchObject({ paying: true, runsUsed: 30 });
+    expect((await t.run((ctx) => ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique()))!.stripeSubscriptionId).toBe("sub_1");
+  });
+
+  test("a price since replaced (the tier's price changed) still gives its tier", async () => {
+    const { t, userId, billing } = await setup();
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { priceId: "price_plus_before", planKey: "plus" }));
+    expect(await billing()).toMatchObject({ paying: true, plan: { key: "plus" }, runsPerMonth: 100 });
+  });
+
+  test("when the subscription in use ends, another live one takes over", async () => {
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_x");
+    const { t, alice, userId, billing } = await setup();
+    await t.mutation(internal.billing.linkCustomer, { userId, stripeCustomerId: "cus_1" });
+    await t.mutation(internal.billing.syncSubscription, sub(userId, { id: "sub_a" }));
+    const now = Math.floor(Date.now() / 1000);
+    const stripeSub = (id: string, status: string) => ({
+      id,
+      status,
+      customer: "cus_1",
+      metadata: { userId },
+      start_date: now,
+      cancel_at_period_end: false,
+      cancel_at: null,
+      canceled_at: null,
+      items: { data: [{ price: { id: "price_plus" }, current_period_start: now, current_period_end: now + 30 * 86_400 }] },
+    });
+    stripeData.subscriptions = { sub_a: stripeSub("sub_a", "canceled"), sub_b: stripeSub("sub_b", "active") };
+    stripeData.sessions.cs_a = { id: "cs_a", customer: "cus_1", mode: "subscription", status: "complete", subscription: "sub_a" };
+    await alice.action(api.billing.confirmCheckout, { session: "cs_a" });
+    expect(await billing()).toMatchObject({ paying: true, plan: { key: "plus" }, status: "active" });
+    expect((await t.run((ctx) => ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique()))!.stripeSubscriptionId).toBe("sub_b");
+  });
+
   test("an unknown price gives no runs", async () => {
     const { t, userId, billing } = await setup();
     await t.mutation(internal.billing.syncSubscription, sub(userId, { priceId: "price_other" }));
@@ -353,6 +568,136 @@ describe("plans and checkout", () => {
     test("someone else's checkout, or one not finished, starts nothing", async () => {
       expect(await paidFor({ customer: "cus_bob" })).toMatchObject({ paying: false });
       expect(await paidFor({ status: "open" })).toMatchObject({ paying: false });
+    });
+  });
+
+  describe("one plan per person", () => {
+    async function readyToBuy() {
+      vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_x");
+      const { t, alice } = await twoPeople({ plan: false });
+      const userId = await userIdOf(alice);
+      await t.mutation(internal.billing.savePlan, { key: "starter", name: "Starter", runsPerMonth: 50, priceCents: 500, currency: "cad", stripePriceId: "price_1", order: 0 });
+      const row = async () => (await t.run((ctx) => ctx.db.query("billing").withIndex("by_userId", (q) => q.eq("userId", userId)).unique()))!;
+      const buy = () => alice.action(api.billing.checkout, { plan: "starter" });
+      const status = (id: string) => stripeData.sessions[id]?.status ?? stripeData.subscriptions[id]?.status ?? stripeData.invoices[id]?.status;
+      /** Pay a checkout: it completes and starts an active subscription with a paid invoice. */
+      const pay = (session: string, subscription: string) => {
+        stripeData.subscriptions[subscription] = stripeSubscription(subscription, userId, "active", { latest_invoice: paidInvoice(`in_${subscription}`, subscription) });
+        Object.assign(stripeData.sessions[session], { status: "complete", subscription });
+      };
+      return { t, alice, userId, row, buy, status, pay };
+    }
+
+    test("a new checkout stops the one before it, so only the newest can be paid", async () => {
+      const { buy, status } = await readyToBuy();
+      expect(await buy()).toBe("https://checkout.stripe.test/cs_1");
+      expect(await buy()).toBe("https://checkout.stripe.test/cs_2");
+      expect([status("cs_1"), status("cs_2")]).toEqual(["expired", "open"]);
+    });
+
+    test("two checkouts at the same moment, in two tabs: only one can be paid", async () => {
+      const { buy } = await readyToBuy();
+      // Neither saves its checkout until both have been made, so each checked Stripe before the other's existed.
+      let made = 0;
+      let bothMade!: () => void;
+      const together = new Promise<void>((resolve) => (bothMade = resolve));
+      stripeData.whileCreating = async () => {
+        if (++made === 2) bothMade();
+        await together;
+      };
+      await Promise.all([buy(), buy()]);
+      expect(Object.values(stripeData.sessions).map((s) => s.status).sort()).toEqual(["expired", "open"]);
+    });
+
+    test("one paid in another tab while this one was being made: refused, and this one can't be paid", async () => {
+      const { buy, status, pay } = await readyToBuy();
+      await buy();
+      stripeData.whileCreating = () => pay("cs_1", "sub_1");
+      await expect(buy()).rejects.toThrow(/already have a plan/);
+      expect(status("cs_2")).toBe("expired");
+      expect(status("sub_1")).toBe("active");
+    });
+
+    test("an earlier checkout whose plan has since ended doesn't stop a new one", async () => {
+      const { buy, status, pay } = await readyToBuy();
+      await buy();
+      pay("cs_1", "sub_1");
+      stripeData.subscriptions.sub_1.status = "canceled";
+      expect(await buy()).toBe("https://checkout.stripe.test/cs_2");
+      expect(status("cs_2")).toBe("open");
+    });
+
+    test("a live plan Stripe has but the billing row hasn't heard of yet: refused, and the row catches up", async () => {
+      const { buy, row, userId } = await readyToBuy();
+      stripeData.subscriptions.sub_1 = stripeSubscription("sub_1", userId, "active");
+      await expect(buy()).rejects.toThrow(/already have a plan/);
+      expect(await row()).toMatchObject({ paying: true, stripeSubscriptionId: "sub_1" });
+      expect(stripeData.sessions).toEqual({});
+    });
+
+    test("found past the first page of subscriptions", async () => {
+      const { buy, userId } = await readyToBuy();
+      for (let n = 0; n < 150; n++) stripeData.subscriptions[`sub_old${n}`] = stripeSubscription(`sub_old${n}`, userId, "incomplete_expired");
+      stripeData.subscriptions.sub_1 = stripeSubscription("sub_1", userId, "active");
+      await expect(buy()).rejects.toThrow(/already have a plan/);
+    });
+
+    test("an unpaid or paused plan, which can still come back, sends them to settle it instead", async () => {
+      const { buy, userId } = await readyToBuy();
+      stripeData.subscriptions.sub_1 = stripeSubscription("sub_1", userId, "unpaid");
+      await expect(buy()).rejects.toThrow(/last payment didn't go through.*Manage subscription/);
+      stripeData.subscriptions.sub_1.status = "paused";
+      await expect(buy()).rejects.toThrow(/on hold.*Manage subscription/);
+      expect(stripeData.sessions).toEqual({});
+      expect(stripeData.subscriptions.sub_1.status).toBe("paused");
+    });
+
+    test("a plan whose first payment never went through is canceled and its invoice voided, and checkout goes ahead", async () => {
+      const { buy, status, userId } = await readyToBuy();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      stripeData.invoices.in_1 = { id: "in_1", status: "open", subscription: "sub_1" };
+      stripeData.subscriptions.sub_1 = stripeSubscription("sub_1", userId, "incomplete", { latest_invoice: "in_1" });
+      expect(await buy()).toBe("https://checkout.stripe.test/cs_1");
+      expect([status("sub_1"), status("in_1")]).toEqual(["canceled", "void"]);
+      expect(stripeData.refunds).toEqual([]);
+    });
+
+    test("a second live plan is refunded and canceled; the first stays, with its count", async () => {
+      const { t, alice, userId, row, status, pay } = await readyToBuy();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      stripeData.subscriptions.sub_1 = stripeSubscription("sub_1", userId, "active");
+      await t.mutation(internal.billing.linkCustomer, { userId, stripeCustomerId: "cus_alice" });
+      stripeData.sessions.cs_1 = { id: "cs_1", customer: "cus_alice", mode: "subscription", status: "complete", subscription: "sub_1" };
+      await alice.action(api.billing.confirmCheckout, { session: "cs_1" });
+      const rowId = (await row())._id;
+      await t.run((ctx) => ctx.db.patch("billing", rowId, { runsUsed: 12 }));
+
+      // A second one is paid (a checkout from before this fix, say), and its webhook arrives.
+      stripeData.sessions.cs_2 = { id: "cs_2", customer: "cus_alice", mode: "subscription", status: "open" };
+      pay("cs_2", "sub_2");
+      await alice.action(api.billing.confirmCheckout, { session: "cs_2" });
+      expect(status("sub_2")).toBe("canceled");
+      expect(stripeData.refunds).toMatchObject([{ payment_intent: "pi_in_sub_2", amount: 500, reason: "duplicate" }]);
+      expect(await row()).toMatchObject({ paying: true, stripeSubscriptionId: "sub_1", runsUsed: 12 });
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Canceled Stripe subscription sub_2.*refunded 500/));
+
+      // Its other webhooks, arriving later, change nothing and refund nothing more.
+      await alice.action(api.billing.confirmCheckout, { session: "cs_2" });
+      expect(stripeData.refunds).toHaveLength(1);
+    });
+
+    test("two syncs of the duplicate at once refund it once", async () => {
+      const { t, alice, userId, status, pay } = await readyToBuy();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await t.mutation(internal.billing.linkCustomer, { userId, stripeCustomerId: "cus_alice" });
+      stripeData.subscriptions.sub_1 = stripeSubscription("sub_1", userId, "active");
+      stripeData.sessions.cs_1 = { id: "cs_1", customer: "cus_alice", mode: "subscription", status: "complete", subscription: "sub_1" };
+      await alice.action(api.billing.confirmCheckout, { session: "cs_1" });
+      stripeData.sessions.cs_2 = { id: "cs_2", customer: "cus_alice", mode: "subscription", status: "open" };
+      pay("cs_2", "sub_2");
+      await Promise.all([alice.action(api.billing.confirmCheckout, { session: "cs_2" }), alice.action(api.billing.confirmCheckout, { session: "cs_2" })]);
+      expect(status("sub_2")).toBe("canceled");
+      expect(stripeData.refunds).toHaveLength(1);
     });
   });
 
