@@ -1,11 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-225 0 2024 2024" fill="none">
-  <path d="M51 51 H1120 L1523 454 V1610 A105 105 0 0 1 1418 1715 H685 V330 L51 51 Z" fill="#FFFFFF" />
-  <path d="M51 51 H1120 L1523 454 V1610 A105 105 0 0 1 1418 1715 H685" stroke="#115AA0" stroke-width="102" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M1120 51 V354 A100 100 0 0 0 1220 454 H1523 L1120 51 Z" fill="#1F9EDF" stroke="#115AA0" stroke-width="102" stroke-linejoin="round" />
-  <line x1="720" y1="746" x2="1270" y2="746" stroke="#115AA0" stroke-width="76" stroke-linecap="round" />
-  <line x1="720" y1="942" x2="1270" y2="942" stroke="#115AA0" stroke-width="76" stroke-linecap="round" />
-  <line x1="720" y1="1139" x2="1270" y2="1139" stroke="#115AA0" stroke-width="76" stroke-linecap="round" />
-  <line x1="720" y1="1335" x2="1055" y2="1335" stroke="#115AA0" stroke-width="76" stroke-linecap="round" />
-  <polygon points="51,51 685,330 685,1973 51,1694" fill="#1F9EDF" stroke="#115AA0" stroke-width="102" stroke-linejoin="round" />
-  <rect x="455" y="977" width="92" height="197" rx="46" fill="#115AA0" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <path d="M 206.2 54.8
+           H 633.2
+           C 817.7 54.8, 908.6 167.7, 908.6 366.0
+           C 908.6 525.8, 837.0 624.9, 737.9 663.5
+           L 925.2 963.7
+           H 721.3
+           L 550.6 680.0
+           H 382.5
+           V 963.7
+           H 206.2
+           Z
+           M 382.5 244.8
+           V 498.2
+           H 616.7
+           C 699.3 498.2, 735.1 448.6, 735.1 371.5
+           C 735.1 294.4, 699.3 244.8, 616.7 244.8
+           Z" fill="#2055BF" fill-rule="evenodd" />
+  <path d="M 153.9 338.5
+           H 374.3
+           L 506.5 470.7
+           V 903.1
+           A 44.1 44.1 0 0 1 462.4 947.2
+           H 153.9
+           A 44.1 44.1 0 0 1 109.8 903.1
+           V 382.5
+           A 44.1 44.1 0 0 1 153.9 338.5
+           Z" fill="#FFFFFF" stroke="#2055BF" stroke-width="35.8" stroke-linejoin="round" />
+  <path d="M 374.3 338.5
+           V 432.1
+           A 38.6 38.6 0 0 0 412.8 470.7
+           H 506.5
+           Z" fill="#28C4E4" stroke="#2055BF" stroke-width="35.8" stroke-linejoin="round" />
+  <line x1="187.0" y1="605.7" x2="429.4" y2="605.7" stroke="#2055BF" stroke-width="35.8" stroke-linecap="round" />
+  <line x1="187.0" y1="693.8" x2="429.4" y2="693.8" stroke="#2055BF" stroke-width="35.8" stroke-linecap="round" />
+  <line x1="187.0" y1="781.9" x2="346.7" y2="781.9" stroke="#2055BF" stroke-width="35.8" stroke-linecap="round" />
 </svg>

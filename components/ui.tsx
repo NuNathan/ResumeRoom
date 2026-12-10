@@ -95,13 +95,21 @@ export function IconButton({
  */
 export function LogoMark({ className = "h-7 w-auto" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 1574 2024" fill="none" className={className} aria-hidden="true">
-      <path d="M51 51H1120L1523 454V1610A105 105 0 0 1 1418 1715H685V330L51 51Z" fill="#fff" />
-      <path d="M51 51H1120L1523 454V1610A105 105 0 0 1 1418 1715H685" stroke="#115AA0" strokeWidth="102" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M1120 51V354A100 100 0 0 0 1220 454H1523L1120 51Z" fill="#1F9EDF" stroke="#115AA0" strokeWidth="102" strokeLinejoin="round" />
-      <path d="M720 746H1270M720 942H1270M720 1139H1270M720 1335H1055" stroke="#115AA0" strokeWidth="76" strokeLinecap="round" />
-      <polygon points="51,51 685,330 685,1973 51,1694" fill="#1F9EDF" stroke="#115AA0" strokeWidth="102" strokeLinejoin="round" />
-      <rect x="455" y="977" width="92" height="197" rx="46" fill="#115AA0" />
+    <svg viewBox="90 53 836 914" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M206.2 54.8H633.2C817.7 54.8 908.6 167.7 908.6 366C908.6 525.8 837 624.9 737.9 663.5L925.2 963.7H721.3L550.6 680H382.5V963.7H206.2ZM382.5 244.8V498.2H616.7C699.3 498.2 735.1 448.6 735.1 371.5C735.1 294.4 699.3 244.8 616.7 244.8Z"
+        fill="#2055BF"
+        fillRule="evenodd"
+      />
+      <path
+        d="M153.9 338.5H374.3L506.5 470.7V903.1A44.1 44.1 0 0 1 462.4 947.2H153.9A44.1 44.1 0 0 1 109.8 903.1V382.5A44.1 44.1 0 0 1 153.9 338.5Z"
+        fill="#fff"
+        stroke="#2055BF"
+        strokeWidth="35.8"
+        strokeLinejoin="round"
+      />
+      <path d="M374.3 338.5V432.1A38.6 38.6 0 0 0 412.8 470.7H506.5Z" fill="#28C4E4" stroke="#2055BF" strokeWidth="35.8" strokeLinejoin="round" />
+      <path d="M187 605.7H429.4M187 693.8H429.4M187 781.9H346.7" stroke="#2055BF" strokeWidth="35.8" strokeLinecap="round" />
     </svg>
   );
 }
