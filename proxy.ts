@@ -11,8 +11,8 @@ export default convexAuthNextjsProxy(async (request, { isAuthenticated }) => {
   const path = request.nextUrl.pathname;
   if (APP.test(path) && !(await isAuthenticated())) return nextjsProxyRedirect(request, "/sign-in");
   if (SIGN_IN.test(path) && (await isAuthenticated())) return nextjsProxyRedirect(request, "/library");
-  // The home page has nothing of its own, so it never renders (a redirect() there trips Next's `instant` check).
-  if (path === "/") return nextjsProxyRedirect(request, (await isAuthenticated()) ? "/library" : "/sign-in");
+  // The home page is for people who aren't signed in; everyone else goes straight to their library.
+  if (path === "/" && (await isAuthenticated())) return nextjsProxyRedirect(request, "/library");
 });
 
 export const config = {

@@ -8,8 +8,10 @@ import {
   useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
+  type ComponentProps,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { X } from "lucide-react";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -53,6 +55,16 @@ export function Button({
   return <button type={type} className={buttonClass(variant, size, className)} {...rest} />;
 }
 
+/** A link that looks like a button. Server pages use this: they can't call buttonClass, which lives in this client module. */
+export function ButtonLink({
+  variant = "secondary",
+  size = "md",
+  className,
+  ...rest
+}: ComponentProps<typeof Link> & { variant?: Variant; size?: Size }) {
+  return <Link className={buttonClass(variant, size, className)} {...rest} />;
+}
+
 export function IconButton({
   label,
   className,
@@ -77,19 +89,19 @@ export function IconButton({
 
 /* ---------------------------------------------------------------- Logo */
 
-/** The app's mark. app/icon.svg, app/favicon.ico and app/apple-icon.png are drawn from the same shapes. */
-export function LogoMark({ className = "size-7" }: { className?: string }) {
+/**
+ * The app's mark, cropped to the drawing. app/icon.svg is the same drawing, square; app/favicon.ico,
+ * app/apple-icon.png and the Android icons in public/images are it as images.
+ */
+export function LogoMark({ className = "h-7 w-auto" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="var(--color-ink)" />
-      <g transform="translate(16 16) scale(1.18) translate(-16 -16)">
-        <path d="M8.5 5.5h10.5l4.5 4.5v16.5h-15z" fill="#fff" />
-        <path d="M19 5.5v4.5h4.5" fill="#c9cde0" />
-        <path d="M11 11.2h6" stroke="var(--color-ink)" strokeWidth="2" strokeLinecap="round" />
-        <path d="M10.2 14.6c3.6-.3 8-.3 11.8-.2l.1 4.2c-4 .3-8.2.3-12 .2z" fill="var(--color-hl)" />
-        <path d="M11 16.5h10" stroke="var(--color-ink)" strokeWidth="2" strokeLinecap="round" />
-        <path d="M11 21.8h7" stroke="var(--color-ink)" strokeWidth="2" strokeLinecap="round" />
-      </g>
+    <svg viewBox="0 0 1574 2024" fill="none" className={className} aria-hidden="true">
+      <path d="M51 51H1120L1523 454V1610A105 105 0 0 1 1418 1715H685V330L51 51Z" fill="#fff" />
+      <path d="M51 51H1120L1523 454V1610A105 105 0 0 1 1418 1715H685" stroke="#115AA0" strokeWidth="102" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M1120 51V354A100 100 0 0 0 1220 454H1523L1120 51Z" fill="#1F9EDF" stroke="#115AA0" strokeWidth="102" strokeLinejoin="round" />
+      <path d="M720 746H1270M720 942H1270M720 1139H1270M720 1335H1055" stroke="#115AA0" strokeWidth="76" strokeLinecap="round" />
+      <polygon points="51,51 685,330 685,1973 51,1694" fill="#1F9EDF" stroke="#115AA0" strokeWidth="102" strokeLinejoin="round" />
+      <rect x="455" y="977" width="92" height="197" rx="46" fill="#115AA0" />
     </svg>
   );
 }

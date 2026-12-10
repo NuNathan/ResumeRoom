@@ -216,6 +216,33 @@
   }
 }
 
+/* Home page: when the demo comes into view, the library's strokes draw in one after another, once. */
+.home-intro .hl[data-on="true"] {
+  animation: hl-draw 420ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  animation-delay: calc(250ms + var(--i, 0) * 110ms);
+}
+.home-intro:not([data-seen]) .hl[data-on="true"] {
+  animation-play-state: paused;
+}
+@keyframes hl-draw {
+  from {
+    background-size: 0% 88%;
+  }
+}
+/* ...and after that, a new job brings a new page. */
+.home-page {
+  animation: home-page-in 280ms ease-out;
+}
+.home-intro .home-page {
+  animation: none;
+}
+@keyframes home-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 .swatch {
   display: inline-block;
   width: 1.5em;

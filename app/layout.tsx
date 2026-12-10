@@ -13,6 +13,8 @@ const mona = Mona_Sans({
 export const metadata: Metadata = {
   title: { default: "Resume Room", template: "%s | Resume Room" },
   description: "Keep everything you've done in one place. Pick the best of it for each job and download a resume PDF.",
+  // The preview image is app/opengraph-image.jpg; this shows it large on X as well.
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
