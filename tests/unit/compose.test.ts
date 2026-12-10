@@ -71,20 +71,31 @@ describe("sections", () => {
     expect(s.type === "entries" && s.entries[0].bullets).toEqual(["one", "three"]);
   });
 
-  test("education has no bullets: its lines share one plain line, without repeating the school", () => {
+  test("education has no bullets: the school goes on a line of its own, and its lines share one plain line, without repeating the school", () => {
     const lines = ["State University", "Dean's list", "Coursework: compilers, databases"];
     const edu = education({ bullets: lines.map((text, n) => ({ id: `eb${n}`, text })) });
     const doc = compose({ profile: profile(), items: [edu] }, resumeOf([edu]));
     const s = doc.sections[0];
     expect(s.type === "entries" && s.entries[0]).toMatchObject({
       primary: "B.S. Computer Science",
-      secondary: "State University",
+      under: "State University",
       bullets: [],
       details: "Dean's list · Coursework: compilers, databases",
     });
+    expect(s.type === "entries" && s.entries[0].secondary).toBeUndefined();
     const plain = education();
     const bare = compose({ profile: profile(), items: [plain] }, resumeOf([plain]));
     expect(bare.sections[0].type === "entries" && bare.sections[0].entries[0].details).toBeUndefined();
+  });
+
+  test("education without a school prints nothing under the degree; one without a degree leads with the school", () => {
+    const entry = (over: Parameters<typeof education>[0]) => {
+      const edu = education(over);
+      const s = compose({ profile: profile(), items: [edu] }, resumeOf([edu])).sections[0];
+      return s.type === "entries" ? s.entries[0] : null;
+    };
+    expect(entry({ school: "" })).toMatchObject({ primary: "B.S. Computer Science", under: undefined });
+    expect(entry({ degree: "", school: "MIT" })).toMatchObject({ primary: "MIT", under: undefined });
   });
 
   test("a major prints after the degree, and a line that only repeats it is left out", () => {

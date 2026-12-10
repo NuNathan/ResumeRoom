@@ -180,6 +180,7 @@ function PdfEntry({ e, s }: { e: Entry; s: ReturnType<typeof styles> }) {
         </Text>
         {e.date ? <Text>{e.date}</Text> : null}
       </View>
+      {e.under ? <Text>{e.under}</Text> : null}
       {e.meta ? <Text style={s.sub}>{e.meta}</Text> : null}
       {e.details ? <Text style={s.detail}>{e.details}</Text> : null}
       {e.bullets.map((b, i) => (

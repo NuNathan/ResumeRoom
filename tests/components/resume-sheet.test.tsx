@@ -4,7 +4,7 @@ import type { SheetSize } from "@/lib/size";
 import { describe, expect, test, vi } from "vitest";
 import { ScaledSheet, type Fill } from "@/components/resume-sheet";
 import { compose } from "@/lib/compose";
-import { appState, experience, profile, resumeOf } from "../helpers/items";
+import { appState, education, experience, profile, resumeOf } from "../helpers/items";
 import { fakeSheetLayout } from "../helpers/layout";
 
 /*
@@ -47,6 +47,17 @@ describe("the preview's pages", () => {
     await waitFor(() => expect(view.container.querySelector("article.sheet")).toBeTruthy());
     expect(view.container.querySelectorAll("article.sheet")).toHaveLength(1);
   });
+});
+
+test("education: the degree on the title row, with its dates, and the school on its own line under it", async () => {
+  const edu = education({ degree: "Bachelor of Science", major: "Computer Science", school: "University of Calgary", location: "Calgary, AB" });
+  const view = render(<ScaledSheet doc={compose(appState([edu], { profile: profile() }), resumeOf([edu]))} template="classic" paper="letter" maxPages={1} />);
+  const entry = await waitFor(() => view.container.querySelector("article.sheet .s-entry")!);
+  expect(entry.querySelector(".s-row")!.textContent).toMatch(/^Bachelor of Science in Computer Science(?!.*University)/);
+  expect(entry.querySelector(".s-under")!.textContent).toBe("University of Calgary");
+  expect(entry.querySelector(".s-sub")!.textContent).toBe("Calgary, AB");
+  // In that order: the school comes before the location.
+  expect([...entry.children].map((c) => c.className)).toEqual(["s-row", "s-under", "s-sub"]);
 });
 
 describe("fitting to the pages", () => {

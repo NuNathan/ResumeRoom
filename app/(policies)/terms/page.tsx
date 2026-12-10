@@ -5,7 +5,7 @@ import { PolicyContact, PolicyDocument, operatorName, type PolicySection } from 
 
 export const metadata: Metadata = {
   title: "Terms of Service",
-  description: "The terms for using Resume Room, including your content, AI features, and subscriptions.",
+  description: "The terms for using Resume Room, including your content, AI features, and purchases.",
 };
 
 const contact = <a href="#contact" className={policyLinkClass}>contact us</a>;
@@ -43,15 +43,13 @@ const sections: PolicySection[] = [
     ),
   },
   {
-    id: "subscriptions",
-    title: "Subscriptions, renewals, and refunds",
+    id: "purchases",
+    title: "Purchases and refunds",
     content: (
       <>
-        <p>Resume tools that don’t use AI are free. Paid plans include a number of AI applications each month. The price, any taxes, and what the plan includes are shown before you pay. Stripe processes payments.</p>
-        <p>Plans renew automatically each month, charging the card on file, until you cancel. Your monthly allowance starts again at each renewal, and unused AI applications don’t carry over. An AI run that fails doesn’t count against your allowance.</p>
-        <p>Moving to a bigger plan charges the difference for the rest of the month right away. Moving to a smaller plan takes effect at your next renewal. If we change the price of a plan, we’ll tell you before the change applies; the new price applies from your next renewal after that, and you can cancel before then.</p>
-        <p>To cancel, open <Link href="/account#plan" className={policyLinkClass}>Account → Plan</Link> and choose <strong className="text-ink">Manage subscription</strong>. Cancelling stops future renewals; you keep your plan until the end of the period you’ve paid for.</p>
-        <p>Payments aren’t refundable, including for partly used months or unused AI applications, except where the law requires a refund or we decide otherwise. If you’re charged twice for the same plan, we refund the extra charge. For billing questions or refund requests, {contact}.</p>
+        <p>Resume tools that don’t use AI are free. AI features use AI applications, which you buy in packs. Each pack is a one-time payment: there’s no subscription and nothing renews. The price, any taxes, and how many AI applications a pack includes are shown before you pay. Stripe processes payments.</p>
+        <p>AI applications you buy are added to your account and don’t expire. Packs add up. An AI run that fails doesn’t use one. AI applications have no cash value and can’t be transferred to another account.</p>
+        <p>Payments aren’t refundable, including for unused AI applications, except where the law requires a refund or we decide otherwise. If we refund a payment, the AI applications it bought are removed from your account, as far as they haven’t been used. If you’re charged twice by mistake, we refund the extra charge. For billing questions or refund requests, {contact}.</p>
       </>
     ),
   },
@@ -76,8 +74,8 @@ const sections: PolicySection[] = [
     title: "Suspension and closing your account",
     content: (
       <>
-        <p>You can stop using Resume Room at any time. To close your account and have your personal information deleted, {contact}. Cancel any paid plan first to stop renewals.</p>
-        <p>We may suspend or close your account, with or without notice, if you break these terms, create a risk for us or other users, or if the law requires it. We may also stop offering Resume Room; if we do, we’ll give reasonable notice where we can, so you can download your materials, and refund any unused prepaid period.</p>
+        <p>You can stop using Resume Room at any time. To close your account and have your personal information deleted, {contact}. Unused AI applications are lost when the account is closed.</p>
+        <p>We may suspend or close your account, with or without notice, if you break these terms, create a risk for us or other users, or if the law requires it. We may also stop offering Resume Room; if we do, we’ll give reasonable notice where we can, so you can download your materials.</p>
         <p>The sections on your content, AI suggestions, disclaimers, liability, indemnity, and governing law continue to apply after your account is closed.</p>
       </>
     ),
@@ -133,7 +131,7 @@ const sections: PolicySection[] = [
     id: "changes",
     title: "Changes to these terms",
     content: (
-      <p>We may update these terms. We’ll post the new version on this page and update the date above, and for significant changes we’ll tell you by email or in the app before they take effect. If you keep using Resume Room after changes take effect, the new terms apply; if you don’t agree, stop using the service and cancel any paid plan.</p>
+      <p>We may update these terms. We’ll post the new version on this page and update the date above, and for significant changes we’ll tell you by email or in the app before they take effect. If you keep using Resume Room after changes take effect, the new terms apply; if you don’t agree, stop using the service.</p>
     ),
   },
   {
@@ -170,7 +168,7 @@ export default function TermsPage() {
   return (
     <PolicyDocument
       path={TERMS_PATH}
-      summary="The terms for using Resume Room, including your content, AI features, and paid plans."
+      summary="The terms for using Resume Room, including your content, AI features, and purchases."
       sections={sections}
     />
   );

@@ -2,15 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/email-password";
-import { clearLibrary, confirmCheckout, errorMessage, loadSampleData } from "@/lib/store";
+import { clearLibrary, confirmCheckout, errorMessage, loadSampleData, usePurchases } from "@/lib/store";
 import type { Billing } from "@/lib/types";
 import { plural } from "@/lib/format";
 import { useApp, useSignOut } from "./app-shell";
-import { PlanChoices, day, useStripeLink } from "./plans";
+import { PackChoices, PackTerms, applications, price, useCheckout } from "./packs";
 import { PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } from "./policy-links";
 import { Button, ConfirmDialog, Field, toast } from "./ui";
 
@@ -43,7 +43,7 @@ export function Account() {
         {!google && <ChangePassword />}
       </section>
 
-      <PlanSection billing={state.account.billing} />
+      <AiSection billing={state.account.billing} />
 
       <section aria-labelledby="data-h" className="mt-6 rounded-paper bg-sheet p-6 shadow-paper sm:p-8">
         <h2 id="data-h" className="display-semi text-xl">
@@ -199,91 +199,105 @@ function ChangePassword() {
   );
 }
 
-/** Your plan and AI use this month, or the plans to choose from. */
-function PlanSection({ billing }: { billing: Billing | null | undefined }) {
+/** Your AI applications: what's left, packs to buy, and what you've bought. */
+function AiSection({ billing }: { billing: Billing | null | undefined }) {
   const search = useSearchParams();
-  const justPaid = search.get("checkout") === "done";
-  const session = search.get("session");
-  const { busy, checkout, manage } = useStripeLink();
+  const router = useRouter();
+  const session = search.get("checkout") === "done" ? search.get("session") : null;
+  const { busy, buy } = useCheckout();
+  const [waiting, setWaiting] = useState(!!session);
 
-  // Back from checkout: start the plan from it straight away, without waiting for Stripe's
-  // webhook. Once is enough; if it can't, the webhook still will.
+  // Back from checkout: add the pack from it straight away, without waiting for Stripe's
+  // webhook. Once is enough; if Stripe hasn't confirmed the payment yet, the webhook still will,
+  // and the balance shown (live from the server) goes up when it does.
   const confirmed = useRef(false);
-  const waiting = justPaid && !!session && billing !== undefined && !billing?.paying;
   useEffect(() => {
-    if (!waiting || confirmed.current) return;
+    if (!session || confirmed.current) return;
     confirmed.current = true;
-    confirmCheckout(session!).catch(() => {});
-  }, [waiting, session]);
+    const later = "Thanks! Your AI applications are added as soon as Stripe confirms the payment.";
+    confirmCheckout(session)
+      .then((added) =>
+        toast(
+          added === null
+            ? later
+            : added === 0
+              ? "That payment was refunded, so it didn't add any AI applications."
+              : `Added ${applications(added)}. Thanks!`,
+        ),
+      )
+      .catch(() => toast("Couldn't check the payment just now. Your AI applications are added as soon as Stripe confirms it."))
+      .finally(() => {
+        setWaiting(false);
+        router.replace("/account#ai", { scroll: false });
+      });
+  }, [session, router]);
 
+  const left = billing?.credits ?? 0;
   return (
-    <section id="plan" aria-labelledby="plan-h" className="mt-6 scroll-mt-20 rounded-paper bg-sheet p-6 shadow-paper sm:p-8">
-      <h2 id="plan-h" className="display-semi text-xl">
-        Plan
+    <section id="ai" aria-labelledby="ai-h" className="mt-6 scroll-mt-20 rounded-paper bg-sheet p-6 shadow-paper sm:p-8">
+      <h2 id="ai-h" className="display-semi text-xl">
+        AI applications
       </h2>
       {billing?.unlimited ? (
         <p className="mt-2 text-sm">Unlimited AI on this account.</p>
-      ) : billing?.paying ? (
-        <>
-          <p className="mt-2 text-sm">
-            <span className="font-semibold">{billing.plan?.name ?? "Your plan"}</span>: {billing.runsPerMonth} AI applications a
-            month.
-          </p>
-          <div className="mt-4">
-            <div className="flex justify-between text-sm">
-              <span>
-                {billing.runsUsed} of {billing.runsPerMonth} used
-              </span>
-              <span className="text-ink-2">
-                {billing.cancelAtPeriodEnd ? `Plan ends ${day(billing.billingDate)}` : `Starts again ${day(billing.billingDate)}`}
-              </span>
-            </div>
-            <div
-              role="meter"
-              aria-label="AI applications used this month"
-              aria-valuemin={0}
-              aria-valuemax={billing.runsPerMonth}
-              aria-valuenow={billing.runsUsed}
-              className="mt-2 h-2 overflow-hidden rounded-full bg-desk-2"
-            >
-              <div
-                className="h-full rounded-full bg-ink"
-                style={{ width: `${Math.min(100, (billing.runsUsed / Math.max(1, billing.runsPerMonth)) * 100)}%` }}
-              />
-            </div>
-          </div>
-          {billing.status === "past_due" && (
-            <p role="alert" className="mt-4 text-sm text-red">
-              Stripe couldn&apos;t take the last payment. Update your card to keep using AI.
-            </p>
-          )}
-          <div className="mt-5">
-            <Button disabled={busy !== null} onClick={manage}>
-              {busy === "portal" ? "Opening…" : "Manage subscription"}
-            </Button>
-            <p className="mt-2 text-sm text-ink-2">Change plan, update your card, see invoices or cancel, on Stripe.</p>
-          </div>
-        </>
       ) : (
         <>
-          <p className="mt-2 text-sm text-ink-2">
-            {justPaid
-              ? "Thanks! Your plan starts as soon as Stripe confirms the payment, usually within a few seconds."
-              : "Everything is free except AI. A plan lets AI choose what goes on each resume and write your cover letters."}
+          <p className="mt-2 text-sm">
+            {waiting ? (
+              "Thanks! Your AI applications are added as soon as Stripe confirms the payment, usually within a few seconds."
+            ) : (billing?.creditsBought ?? 0) > 0 || left > 0 ? (
+              <>
+                <span className="text-2xl font-semibold tnum">{left}</span> left. Buy more any time: they add up and never expire.
+              </>
+            ) : (
+              <span className="text-ink-2">Everything is free except AI. Buy AI applications to let AI choose what goes on each resume and write your cover letters.</span>
+            )}
           </p>
-          <PlanChoices busy={busy} onChoose={checkout} />
-          {billing?.customer && (
-            <Button variant="ghost" className="mt-3" disabled={busy !== null} onClick={manage}>
-              Past invoices
-            </Button>
-          )}
+          <PackChoices busy={busy} onChoose={buy} />
+          <Purchases />
         </>
       )}
       <p className="mt-5 border-t border-rule pt-4 text-xs text-ink-2">
-        One AI application is &ldquo;Let AI choose&rdquo; for a job, with its cover letter. Rewriting either uses another.
-        Reading the job post is free, and a run that fails doesn&apos;t count.{" "}
-        <Link href={`${TERMS_PATH}#subscriptions`} className={policyLinkClass}>Subscription terms</Link>
+        <PackTerms /> Rewriting a resume or letter uses another. Reading the job post is free, and a run that fails
+        doesn&apos;t count.
       </p>
     </section>
+  );
+}
+
+/** What the person has bought, with Stripe's receipts. Nothing until they've bought something. */
+function Purchases() {
+  const purchases = usePurchases();
+  if (!purchases?.length) return null;
+  const date = (ms: number) => new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
+  return (
+    <div className="mt-6">
+      <h3 className="text-sm font-semibold">Purchases</h3>
+      <ul className="mt-2 divide-y divide-rule text-sm">
+        {purchases.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+            <span>
+              {date(p.paidAt)}: {p.packName ? `${p.packName}, ` : ""}
+              {p.refunded === "full" ? (
+                <span className="text-ink-2">refunded</span>
+              ) : (
+                <>
+                  {applications(p.credits)}
+                  {p.refunded === "partial" && <span className="text-ink-2"> (partly refunded)</span>}
+                </>
+              )}
+            </span>
+            <span className="flex gap-3">
+              <span className="tnum">{price(p.amountCents, p.currency)}</span>
+              {p.receiptUrl && (
+                <a href={p.receiptUrl} target="_blank" rel="noreferrer" className={policyLinkClass}>
+                  Receipt
+                </a>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

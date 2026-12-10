@@ -47,8 +47,8 @@ describe("starting AI", () => {
   });
 
   test("other answers pass through", async () => {
-    answering("plan");
-    expect(await startTailor("r1")).toBe("plan");
+    answering("buy");
+    expect(await startTailor("r1")).toBe("buy");
   });
 });
 

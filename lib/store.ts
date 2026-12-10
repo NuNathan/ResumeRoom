@@ -232,9 +232,9 @@ export function setDefaultResume(id: string | null) {
 /**
  * What starting AI says: "started" (progress and results arrive on the resume itself),
  * "off" (the agents for it aren't set up on this deployment), "current" (nothing new to read)
- * or "plan" (the person needs a plan, or a bigger one, to use AI).
+ * or "buy" (the person needs to buy AI applications, or has none left).
  */
-export type AiStart = "started" | "off" | "current" | "plan";
+export type AiStart = "started" | "off" | "current" | "buy";
 
 /**
  * When AI can't start for now (already working, a bad link, the daily limit), the server says so
@@ -271,24 +271,27 @@ export function useAiLive(id: string, running: boolean): AiLive | null {
 
 /* ---------- account ---------- */
 
-/** The plans on offer, cheapest first. Undefined while loading. */
-export function usePlans() {
-  return useQuery(api.billing.plans);
+/** The packs of AI applications on sale, cheapest first. Undefined while loading. */
+export function usePacks() {
+  return useQuery(api.billing.packs);
 }
 
-/** Go to Stripe's checkout for a plan. Comes back to the account page. */
-export async function startCheckout(plan: string) {
-  window.location.assign(await convex().action(api.billing.checkout, { plan }));
+/** The signed-in person's purchases, newest first. Undefined while loading. */
+export function usePurchases() {
+  return useQuery(api.billing.purchases);
 }
 
-/** Back from checkout: start the plan from it now, rather than waiting for Stripe's webhook. */
-export async function confirmCheckout(session: string) {
-  await convex().action(api.billing.confirmCheckout, { session });
+/** Go to Stripe's checkout for a pack. Comes back to the account page. */
+export async function startCheckout(pack: string) {
+  window.location.assign(await convex().action(api.billing.checkout, { pack }));
 }
 
-/** Go to Stripe's page for changing plan, the card or cancelling. */
-export async function openBillingPortal() {
-  window.location.assign(await convex().action(api.billing.portal, {}));
+/**
+ * Back from checkout: add the pack from it now, rather than waiting for Stripe's webhook. Returns the
+ * AI applications it added, or null while Stripe hasn't confirmed the payment.
+ */
+export async function confirmCheckout(session: string): Promise<number | null> {
+  return await convex().action(api.billing.confirmCheckout, { session });
 }
 
 export async function loadSampleData() {

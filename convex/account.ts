@@ -16,7 +16,7 @@ export const info = query({
     if (userId === null) return null;
     const user = await ctx.db.get("users", userId);
     const email = await accountEmail(ctx, userId);
-    // Their plan and AI use this month: null without a plan.
+    // Their AI applications left, or unlimited: null for someone with neither.
     return { signUpMethod: user?.signUpMethod ?? null, email, billing: await billingSummary(ctx, userId) };
   },
 });

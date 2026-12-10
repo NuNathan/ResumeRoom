@@ -26,7 +26,7 @@ vi.mock("@/lib/store", async (importOriginal) => ({
   startReadJob: vi.fn(() => Promise.resolve("started" as const)),
   // What a running run has so far; nothing unless a test says so.
   useAiLive: vi.fn(() => null),
-  usePlans: vi.fn(() => []),
+  usePacks: vi.fn(() => []),
 }));
 
 const updateResume = vi.mocked(store.updateResume);
@@ -396,11 +396,11 @@ describe("letting the agents choose", () => {
     startedAt: Date.now(),
   };
 
-  test("without a plan, the plans window opens and nothing runs", async () => {
-    startTailor.mockResolvedValueOnce("plan");
+  test("with no AI applications, the packs window opens and nothing runs", async () => {
+    startTailor.mockResolvedValueOnce("buy");
     const { user } = await setup({ target: { role: "Frontend Engineer", company: "Acme", posting: "", url: "https://acme.com/jobs/1" } });
     await user.click(await screen.findByRole("button", { name: /Let AI choose/ }));
-    expect(await screen.findByRole("dialog", { name: "AI is part of a plan" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "AI is pay as you go" })).toBeTruthy();
     expect(screen.queryByText("Reading the job post")).toBeNull();
     expect(screen.getByRole("button", { name: /Let AI choose/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();

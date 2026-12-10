@@ -186,7 +186,7 @@ export const aiRun = v.object({
   letterError: v.optional(v.string()),
   startedAt: v.number(),
   /**
-   * What the run cost: the AI applications taken from the plan, and whether the resume had a
+   * What the run cost: the AI applications it took, and whether the resume had a
    * letter included beforehand. A run that fails gives both back.
    */
   bill: v.optional(v.object({ runs: v.number(), letterIncluded: v.boolean() })),
@@ -298,15 +298,3 @@ export const picksArg = v.array(
   }),
 );
 export type PicksArg = Infer<typeof picksArg>;
-
-/** A Stripe subscription's status, as Stripe names it. */
-export const subscriptionStatus = v.union(
-  v.literal("incomplete"),
-  v.literal("incomplete_expired"),
-  v.literal("trialing"),
-  v.literal("active"),
-  v.literal("past_due"),
-  v.literal("canceled"),
-  v.literal("unpaid"),
-  v.literal("paused"),
-);

@@ -7,7 +7,7 @@ import { plural } from "@/lib/format";
 import { errorMessage, startLetter } from "@/lib/store";
 import type { AiLive, AiRun, CoverLetter, Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
-import { PlanNote, showPlans } from "./plans";
+import { PackNote, showPacks } from "./packs";
 import { CompanyNotes, JobNotes, RunSteps, Thinking, Warning } from "./ai-notes";
 import { planFor, settledRun, writesLetter } from "@/convex/aiPlan";
 import { Button, Field, cx, toast } from "./ui";
@@ -71,9 +71,9 @@ export function CoverLetterEditor({
     setStarting(true);
     try {
       const started = await startLetter(resume.id, notes);
-      if (started === "plan") {
+      if (started === "buy") {
         setStarting(false);
-        showPlans();
+        showPacks();
       }
       if (started === "off") {
         setStarting(false);
@@ -184,7 +184,7 @@ function AskAi({ label, onWrite, hint }: { label: string; onWrite: (notes: strin
           {label}
         </button>
         <p className="min-w-0 flex-1 basis-48 text-sm text-ink-2">{hint}</p>
-        <PlanNote billing={account.billing} />
+        <PackNote billing={account.billing} />
       </div>
     </div>
   );

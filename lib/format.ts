@@ -50,6 +50,17 @@ export function degreeTitle(item: { degree: string; major?: string }): string {
   return note ? `${note[1]} in ${major} ${note[2]}` : `${degree} in ${major}`;
 }
 
+/**
+ * An education entry's title row and the line under it, as the resume prints them: the degree
+ * (and major), then the school; or the school alone on the title row when there's no degree.
+ */
+export function educationRows(item: { degree: string; major?: string; school: string }): { title: string; under?: string } {
+  const degree = degreeTitle(item);
+  const school = item.school.trim();
+  if (!degree) return { title: school };
+  return school ? { title: degree, under: school } : { title: degree };
+}
+
 export function stripProtocol(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }

@@ -52,7 +52,7 @@ async function begin(
   id: Id<"resumes">,
   task: Task,
   withLetter = false,
-): Promise<"off" | "current" | "plan" | Refusal | Begun> {
+): Promise<"off" | "current" | "buy" | Refusal | Begun> {
   const userId = await requireUser(ctx);
   let resume = await getOwned(ctx, userId, "resumes", id);
   const { gemini, claude } = keys();
@@ -78,7 +78,7 @@ async function begin(
   const letterIncluded = !!resume.letterIncluded;
   const cost = task === "tailor" || (task === "letter" && !letterIncluded) ? 1 : 0;
   const allowed = await canUseAi(ctx, userId, cost);
-  if (allowed === "plan") return "plan" as const;
+  if (allowed === "buy") return "buy" as const;
   if (!allowed.unlimited) {
     // The last check: a refused limit takes nothing from the bucket.
     const limit = await rateLimiter.limit(ctx, "ai", { key: userId });
@@ -87,7 +87,7 @@ async function begin(
       return { refused: `You've used AI a lot today. Try again in ${minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`}.` };
     }
   }
-  const taken = await takeRuns(ctx, userId, cost);
+  const taken = allowed.unlimited ? 0 : await takeRuns(ctx, userId, cost);
   const run = runId();
   await ctx.db.patch("resumes", id, {
     ai: { id: run, task, status: "running", plan, step: plan[0], startedAt: Date.now(), bill: { runs: taken, letterIncluded } },
@@ -123,14 +123,14 @@ async function timeOut(ctx: MutationCtx, resume: Doc<"resumes">) {
 
 /**
  * "off" when the agents for this aren't set up; "current" when there's nothing new to read;
- * "plan" when the person needs a plan, or a bigger one, to use AI; `{ refused }` when it can't
+ * "buy" when the person needs to buy AI applications (or has none left); `{ refused }` when it can't
  * start for now, with why.
  */
 const started = v.union(
   v.literal("started"),
   v.literal("off"),
   v.literal("current"),
-  v.literal("plan"),
+  v.literal("buy"),
   /** AI can't start for now, and why, to show the person. */
   v.object({ refused: v.string() }),
 );

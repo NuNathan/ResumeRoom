@@ -19,7 +19,7 @@ vi.mock("@/lib/store", async (importOriginal) => ({
   startLetter: vi.fn(() => Promise.resolve("started" as const)),
   // What a running run has so far; nothing unless a test says so.
   useAiLive: vi.fn(() => null),
-  usePlans: vi.fn(() => []),
+  usePacks: vi.fn(() => []),
 }));
 vi.mock("@/lib/download", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/download")>()),
@@ -290,11 +290,11 @@ describe("writing with AI", () => {
     expect(screen.getByRole("button", { name: /Write it with AI/ })).toBeTruthy();
   });
 
-  test("without a plan, the plans window opens and the letter is left alone", async () => {
-    startLetter.mockResolvedValueOnce("plan");
+  test("with no AI applications, the packs window opens and the letter is left alone", async () => {
+    startLetter.mockResolvedValueOnce("buy");
     const { user } = await openLive();
     await user.click(await screen.findByRole("button", { name: /Write it with AI/ }));
-    expect(await screen.findByRole("dialog", { name: "AI is part of a plan" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "AI is pay as you go" })).toBeTruthy();
     expect(updateResume).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Write it with AI/ })).toBeTruthy();
   });

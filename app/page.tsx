@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ButtonLink, Logo } from "@/components/ui";
 import { LICENSE_URL, PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } from "@/components/policy-links";
-import { CURRENCY, PLANS } from "@/convex/plans";
+import { CURRENCY, PACKS } from "@/convex/packs";
 import { operatorName } from "./(policies)/policy-document";
 import { HomeDemo } from "./home-demo";
 
@@ -121,16 +121,17 @@ export default function Home() {
               </p>
               <p className="mt-4 max-w-[50ch] text-ink-2">
                 One AI application is the AI picking a resume for one job, with its cover letter. Writing another letter
-                or picking again uses one more. Runs that fail don&apos;t count, and you can cancel any time.
+                or picking again uses one more. Runs that fail don&apos;t count. You pay once, with no subscription, and
+                what you buy never expires.
               </p>
             </div>
             <table className="w-full self-start text-left">
-              <caption className="sr-only">Monthly plans for AI applications</caption>
+              <caption className="sr-only">Packs of AI applications, each paid once</caption>
               <thead>
                 <tr className="border-b-2 border-ink text-sm text-ink-2">
-                  <th scope="col" className="pb-2 font-medium">Plan</th>
-                  <th scope="col" className="pb-2 font-medium">AI applications a month</th>
-                  <th scope="col" className="pb-2 text-right font-medium">Price a month</th>
+                  <th scope="col" className="pb-2 font-medium">Pack</th>
+                  <th scope="col" className="pb-2 font-medium">AI applications</th>
+                  <th scope="col" className="pb-2 text-right font-medium">Price, once</th>
                 </tr>
               </thead>
               <tbody>
@@ -139,10 +140,10 @@ export default function Home() {
                   <td className="py-4 text-ink-2">0</td>
                   <td className="tnum py-4 text-right font-semibold">$0</td>
                 </tr>
-                {PLANS.map((p) => (
+                {PACKS.map((p) => (
                   <tr key={p.key} className="border-b border-rule">
                     <th scope="row" className="py-4 font-semibold">{p.name}</th>
-                    <td className="py-4 text-ink-2">{p.runsPerMonth}</td>
+                    <td className="py-4 text-ink-2">{p.credits}</td>
                     <td className="tnum py-4 text-right font-semibold">{money(p.priceCents)}</td>
                   </tr>
                 ))}

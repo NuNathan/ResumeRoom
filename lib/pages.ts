@@ -14,9 +14,9 @@ export type Block = { top: number; bottom: number; keepWithNext: boolean; parts?
 export const BLOCKS =
   "header, .s-summary, h2, .s-entry, .s-skills > div, .l-date, .l-to, .l-greeting, .l-body > p, .l-closing, .l-signature";
 /** Inside an entry: where one too tall for a page breaks instead. */
-export const PARTS = ".s-row, .s-sub, .s-detail, li";
+export const PARTS = ".s-row, .s-under, .s-sub, .s-detail, li";
 /** What stays with what follows it: a heading with the first entry under it, a title row with its lines. */
-export const KEEP_WITH_NEXT = "h2, .s-row, .s-sub, .s-detail";
+export const KEEP_WITH_NEXT = "h2, .s-row, .s-under, .s-sub, .s-detail";
 
 /** More than this is a runaway, not a resume. */
 const MOST = 20;

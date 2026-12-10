@@ -7,13 +7,13 @@ import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, LoaderCircle, R
 import { compose, PAPER, TEMPLATES } from "@/lib/compose";
 import { downloadLetterPdf, downloadResumePdf, pdfFilename } from "@/lib/download";
 import { blankLetter, composeLetter } from "@/lib/letter";
-import { degreeTitle, formatMonth, formatRange, plural } from "@/lib/format";
+import { educationRows, formatMonth, formatRange, plural } from "@/lib/format";
 import { KINDS, SECTION_ORDER, hasBullets, itemTitle, mergeOrder, sectionOrder } from "@/lib/kinds";
 import { pickForJob, trimOnce, withYourLines, type PickResult } from "@/lib/pick";
 import { errorMessage, setPicks, startReadJob, startTailor, updateResume, useAiLive, type ResumePatch } from "@/lib/store";
 import type { AiLive, AiRun, ContactField, Item, ItemKind, ItemOf, Paper, Pick, Resume, SectionKind, Template } from "@/lib/types";
 import { useApp } from "./app-shell";
-import { PlanNote, showPlans } from "./plans";
+import { PackNote, showPacks } from "./packs";
 import { ScaledSheet, type Fill } from "./resume-sheet";
 import { SizeControl } from "./size-control";
 import { DEFAULT_SIZE, sameSize, type SheetSize } from "@/lib/size";
@@ -222,10 +222,10 @@ function Composer({ resume }: { resume: Resume }) {
     setAi({ status: "starting", task: "tailor" });
     try {
       const started = await startTailor(resume.id, alsoLetter);
-      if (started === "plan") {
+      if (started === "buy") {
         setAi({ status: "idle" });
         setUndoTo(null);
-        showPlans();
+        showPacks();
       }
       if (started === "off") {
         setAi({ status: "matching", step: 0 });
@@ -250,7 +250,7 @@ function Composer({ resume }: { resume: Resume }) {
       if (started !== "started") setAi({ status: "idle" });
       if (started === "off") toast("Reading job posts isn't set up on this server.");
       if (started === "current") toast("This job post has already been read.");
-      if (started === "plan") showPlans();
+      if (started === "buy") showPacks();
     } catch (e) {
       toast(errorMessage(e, "Couldn't start reading the job post. Check your connection and try again."));
       setAi({ status: "idle" });
@@ -911,7 +911,7 @@ function JobPanel({
                   : "Add the job post or a link to it first for the best picks."}
             </p>
             {alsoLetter}
-            <PlanNote billing={account.billing} />
+            <PackNote billing={account.billing} />
           </div>
         )}
         {resume.jobSummary?.note && !working && <Warning text={resume.jobSummary.note} />}
@@ -986,8 +986,10 @@ function rowMeta(item: Item): { title: string; sub?: string; date?: string } {
       return { title: item.role, sub: item.org, date: formatRange(item.start, item.end) };
     case "project":
       return { title: item.name, sub: item.subtitle, date: formatRange(item.start, item.end) };
-    case "education":
-      return { title: degreeTitle(item), sub: item.school, date: formatRange(item.start, item.end) };
+    case "education": {
+      const { title, under } = educationRows(item);
+      return { title, sub: under, date: formatRange(item.start, item.end) };
+    }
     case "certification":
       return { title: item.name, sub: item.issuer, date: formatMonth(item.date) };
     case "achievement":

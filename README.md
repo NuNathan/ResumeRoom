@@ -48,8 +48,8 @@ The Convex deployment won't accept a push until these are set (`npx convex env s
 | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` | The Google OAuth client for "Continue with Google" (see [Google sign-in](#google-sign-in)). |
 | `GEMINI_API_KEY` | Optional. A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Turns on reading job links and researching companies. |
 | `ANTHROPIC_API_KEY` | Optional. A Claude API key from [platform.claude.com](https://platform.claude.com). Turns on AI picks and AI cover letters. Without it, "Let AI choose" falls back to keyword matching in the browser, and the cover letter offers only the template. |
-| `STRIPE_SECRET_KEY` | Optional. A Stripe secret key (`sk_test_...` while testing). Turns on paid plans. Without it, the account page says plans aren't available yet. |
-| `STRIPE_WEBHOOK_SECRET` | Optional. The signing secret (`whsec_...`) of the Stripe webhook below. Without it, Stripe's news about payments is refused, so plans never start. |
+| `STRIPE_SECRET_KEY` | Optional. A Stripe secret key (`sk_test_...` while testing). Turns on buying AI applications. Without it, the account page says they aren't on sale yet. |
+| `STRIPE_WEBHOOK_SECRET` | Optional. The signing secret (`whsec_...`) of the Stripe webhook below. Without it, Stripe's news about payments is refused; purchases are still added when people come back from checkout. |
 
 Production needs its own values (`npx convex env set --prod ...`), with `SITE_URL` set to the real domain.
 
@@ -152,51 +152,44 @@ names are in `convex/aiPrompt.ts`, and which steps a run needs is decided in `co
 
 ## Payments
 
-AI is part of a monthly plan, paid through Stripe; everything else is free. The plans are in `PLANS` in
-`convex/billing.ts`: Starter $5 CAD for 50 AI applications a month, Plus $10 for 100, Pro $20 for 200.
+AI is pay as you go, through Stripe; everything else is free. People buy packs of AI applications, each a one-time
+payment with no subscription. The packs are in `PACKS` in `convex/packs.ts`: Starter $5 CAD for 50 AI applications,
+Plus $10 for 100, Pro $20 for 200. Packs add up and never expire.
 
 **Setup** (once per deployment, test mode first):
 
 1. `npx convex env set STRIPE_SECRET_KEY sk_test_...`
-2. `npx convex run billing:setupStripe` creates a product and monthly price for each plan, and the customer
-   portal (switch plans, cancel at the end of the month, update the card, see invoices), and saves the price ids in
-   the `plans` table. Running it again reuses what's there. After changing `PLANS`, run it again: a changed price makes a new
-   Stripe price, and people already on the old one keep their tier (each price carries its tier in its metadata).
-   Each product gets the tax code for software as a service for personal use (`txcd_10103000`), which Stripe
-   needs when Managed Payments is on (the default for new accounts).
-3. In Stripe, at dashboard.stripe.com/test/webhooks (Workbench → Webhooks), add the endpoint `https://<deployment>.convex.site/stripe/webhook` with
-   the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
-   `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`. Then
+2. `npx convex run billing:setupStripe` creates a product and one-time price for each pack and saves the price ids
+   in the `packs` table. Running it again reuses what's there. After changing `PACKS`, run it again: a changed price
+   or size makes a new Stripe price and archives the old one (each price carries its pack and size in its metadata,
+   so a checkout on an old price still adds the right amount). Each product gets the tax code for software as a
+   service for personal use (`txcd_10103000`), which Stripe needs when Managed Payments is on (the default for new
+   accounts).
+3. In Stripe, at dashboard.stripe.com/test/webhooks (Workbench → Webhooks), add the endpoint
+   `https://<deployment>.convex.site/stripe/webhook` with the events `checkout.session.completed`,
+   `checkout.session.async_payment_succeeded` and `charge.refunded`. Then
    `npx convex env set STRIPE_WEBHOOK_SECRET whsec_...` with its signing secret.
 
 **What counts.** "Let AI choose" uses 1, and its letter, written at the same time or afterwards from the Cover
 letter tab, is included. Every other letter, and every rewrite, uses 1. Reading a job post on its own is free, but
-needs a plan. A run that fails gives its use back.
+only for people who have bought a pack. A run that fails gives its use back.
 
-**State.** Stripe's customers and subscriptions are mirrored by the `@convex-dev/stripe` component. Each person's
-`billing` row holds what the app needs: their plan, runs per month and runs used, the billing date (when the count
-resets) and the Stripe ids. It's updated from the webhook (`syncFromStripe`), which reads the subscription fresh
-from Stripe each time. Several syncs can run at once (one checkout sends two webhooks, and the account page
-confirms it too), so `syncSubscription` keeps the newest read: an older one, a period that goes backwards, or a
-status Stripe can't return to is ignored. Paying statuses are active, trialing and past_due; a failed payment keeps
-AI on while Stripe retries.
+**State.** Each person's `billing` row holds their balance (`credits`), what they've bought in all
+(`creditsBought`) and their Stripe customer. Each paid checkout is a row in `purchases`, keyed by its Checkout
+Session id. A purchase is added when Stripe's webhook reports the checkout paid, and also by the account page on
+the way back from checkout (`confirmCheckout`), so a late webhook doesn't hold it up. Both read the checkout fresh
+from Stripe and call `addPurchase`, which adds each checkout once, however often it's reported. People can buy as
+often as they like; two checkouts paid in two tabs are two packs.
 
-**One plan per person.** Checkout refuses while Stripe has a subscription for the person that hasn't ended: a live
-one, or an unpaid or paused one that could still come back (they're sent to Manage subscription to settle it). One
-whose first payment never went through is canceled, and its invoice voided, so checkout can go ahead. Each new
-checkout is saved on the `billing` row, and saving stops the one before it, so of several checkouts (two tabs, or an
-earlier try) only the newest can be paid. If a second live subscription still turns up, the one in use stays and
-the sync refunds the other's last payment and cancels it (`undoSubscription`). It's logged as a warning. If Stripe
-refuses a step, the webhook fails and Stripe retries it. Refunds use the reason "duplicate".
+**Refunds.** Refund a payment from Stripe's dashboard; the `charge.refunded` webhook takes back the AI
+applications it bought (in proportion for a partial refund), as far as they haven't been used. The account page
+lists purchases with Stripe's receipt links.
 
-**Changing plans.** Moving up charges the difference straight away and gives the bigger allowance now; moving down
-waits for the billing date, so the unused part of a bigger plan isn't credited after its runs were used.
-
-**Back from checkout**, the account page starts the plan from the checkout itself (`confirmCheckout`), so it doesn't
-wait for the webhook; the webhook does the same, so a missed or late one does no harm.
-
-**Unlimited.** `npx convex run billing:setUnlimited '{"userId": "...", "unlimited": true, "note": "why"}'` gives an
-account unlimited AI without paying. It also skips the 40-a-day limit.
+**Unlimited and goodwill.** `npx convex run billing:setUnlimited '{"userId": "...", "unlimited": true, "note": "why"}'`
+gives an account unlimited AI without paying. It also skips the 40-a-day limit. The flag is on the `users` row, so it needs
+no purchase; whatever the person bought stays for if it's taken away.
+`npx convex run billing:giveCredits '{"userId": "...", "credits": 10}'` adds AI applications without a payment
+(a negative number takes some away).
 
 ## Data model
 

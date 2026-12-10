@@ -3,7 +3,7 @@ import type { Id } from "./_generated/dataModel";
 import type { CompanyResearch, ItemData, JobSummary } from "./validators";
 import { jobUrl, type Target } from "./aiPlan";
 import { linesOf, type LetterFit, type ResumeFit } from "./aiFit";
-import { degreeTitle } from "../lib/format";
+import { degreeTitle, educationRows } from "../lib/format";
 
 /*
  * What each agent is told and what it answers, kept apart from the Convex functions so it
@@ -154,7 +154,7 @@ function describe(i: LibraryItem): string {
     case "project":
       return `project: ${i.name}${i.subtitle ? `, ${i.subtitle}` : ""}${i.url ? ` <${i.url}>` : ""}${dates(i.start, i.end)}`;
     case "education":
-      return `education: ${degreeTitle(i)}, ${i.school}${dates(i.start, i.end)}`;
+      return `education: ${[degreeTitle(i), i.school.trim()].filter(Boolean).join(", ")}${dates(i.start, i.end)}`;
     case "skill":
       return `skill: ${i.name} (${i.group})`;
     case "link":
@@ -221,7 +221,7 @@ function roomFor(i: LibraryItem, fit: ResumeFit): string {
     case "project":
       return `title row and link: ${plural(n, "line")}`;
     case "education":
-      return `${plural(n, "line")}; any lines picked share 1 more, not bullets`;
+      return `title row and school: ${plural(n, "line")}; any lines picked share 1 more, not bullets`;
     case "link":
       return "goes in the contact line";
     case "skill":
@@ -241,8 +241,11 @@ function rowLines(i: LibraryItem, fit: ResumeFit): number {
       return row(`${i.role}, ${i.org}`) + (i.location ? 1 : 0);
     case "project":
       return row(`${i.name}${i.subtitle ? `, ${i.subtitle}` : ""}`) + (i.url ? 1 : 0);
-    case "education":
-      return row(`${degreeTitle(i)}, ${i.school}`) + (i.location ? 1 : 0);
+    case "education": {
+      // The degree on the title row, the school on its own line under it (see educationRows).
+      const { title, under } = educationRows(i);
+      return row(title) + (under ? linesOf(under, fit.lineChars) : 0) + (i.location ? 1 : 0);
+    }
     case "certification":
       return 1;
     case "achievement":
@@ -366,7 +369,7 @@ How to choose:
 - Lines under each job: aim for about three for every job you include. The most relevant can take four or five when they're all strong; an older or less central one can drop to two. Fewer jobs with three solid lines each read better than many jobs with one. Give a job a single line only when that's all it has.
 - One summary at most: the one that best fits this job. Links print in the header; keep the ones an employer for this job would open (up to three).
 - Skills: be generous. Pick every skill the jobs and projects you choose show in their lines or tags, every one the job names or clearly needs, and the applicant's other skills that someone hiring for this kind of role would value. Leave out only skills unrelated to this kind of work. A skill costs a few characters, so a full list is cheap: often twenty to forty.
-- Education: keep it. It prints as its title row (degree, school, dates), never with bullets. Pick its lines only for coursework or honors that matter for this job, never one that only repeats the school or degree; any you pick share one plain line under it.
+- Education: keep it. It prints as its title row (degree and dates) with the school on the line under it, never with bullets. Pick its lines only for coursework or honors that matter for this job, never one that only repeats the school or degree; any you pick share one plain line under it.
 - Projects, certifications, awards and volunteering: only when they show something the job asks for, or something the company cares about.
 - Leave out items that don't help this application.
 

@@ -220,20 +220,14 @@ export type Resume = {
 };
 
 /** How the signed-in person signs in. */
-/** Someone's plan and their AI use this period. Null without a plan or an admin override. */
+/** Someone's AI applications. Null for someone who has never bought any or been given AI. */
 export type Billing = {
-  /** Admin override: AI without a plan or a count. */
+  /** Admin override: AI without buying or counting. */
   unlimited: boolean;
-  paying: boolean;
-  plan: { key: string; name: string } | null;
-  runsPerMonth: number;
-  runsUsed: number;
-  /** When the period ends and the count starts again, in ms. */
-  billingDate: number;
-  status: "incomplete" | "incomplete_expired" | "trialing" | "active" | "past_due" | "canceled" | "unpaid" | "paused" | null;
-  cancelAtPeriodEnd: boolean;
-  /** There's a Stripe customer, so the subscription can be managed. */
-  customer: boolean;
+  /** AI applications left. */
+  credits: number;
+  /** Every AI application they've bought. Above 0, reading a job post (which is free) is open to them. */
+  creditsBought: number;
 };
 
 export type Account = {
