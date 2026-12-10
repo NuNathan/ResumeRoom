@@ -17,6 +17,7 @@ import {
 } from "./_generated/server";
 import { subscriptionStatus } from "./validators";
 import { accountEmail } from "./model";
+import { CURRENCY, PLANS } from "./plans";
 
 /*
  * Monthly plans that pay for AI, through Stripe.
@@ -34,14 +35,6 @@ import { accountEmail } from "./model";
  * creates a product and monthly price per tier and the customer portal's settings in Stripe,
  * and fills in the `plans` table.
  */
-
-/** The tiers. Prices are in the smallest unit of `CURRENCY`. Run setupStripe after changing them. */
-export const PLANS = [
-  { key: "starter", name: "Starter", runsPerMonth: 50, priceCents: 500 },
-  { key: "plus", name: "Plus", runsPerMonth: 100, priceCents: 1000 },
-  { key: "pro", name: "Pro", runsPerMonth: 200, priceCents: 2000 },
-] as const;
-export const CURRENCY = "cad";
 
 /** Marks what setupStripe made in Stripe, so running it again finds it instead of making more. */
 const APP = "resume-room";

@@ -19,12 +19,66 @@ const sections: PolicySection[] = [
           only what we need to provide the service.
         </p>
         <ul className="list-disc space-y-2 pl-5">
-          <li><strong className="text-ink">Account and profile.</strong> Your name, email address, a securely hashed password if you sign up with email, and any contact details you add to your profile. If you use Google sign-in, we receive your Google account identifier, name, email address, and whether Google verified that address. We never receive your Google password.</li>
+          <li><strong className="text-ink">Account and profile.</strong> Your name, email address, a securely hashed password if you sign up with email, and any contact details you add to your profile. If you use Google sign-in, we receive the basic Google account information described in <a href="#google-user-data" className={policyLinkClass}>Information from your Google account</a>.</li>
           <li><strong className="text-ink">Career and application content.</strong> The experience, education, skills, and other items you save, along with your resumes, cover letters, job descriptions, job links, and company details.</li>
           <li><strong className="text-ink">Billing and usage.</strong> Your plan, subscription status, Stripe customer and subscription identifiers, and how many AI runs you have used. We don’t receive or store your full card number.</li>
           <li><strong className="text-ink">Technical information.</strong> Your IP address and basic browser details, used to keep you signed in, protect accounts, and limit repeated attempts. We also keep service records such as errors and AI usage to run and troubleshoot the service.</li>
         </ul>
         <p>Resume imports are read in your browser. The original file stays on your device; only the items you choose to save are stored in your account.</p>
+      </>
+    ),
+  },
+  {
+    id: "google-user-data",
+    title: "Information from your Google account",
+    content: (
+      <>
+        <p>
+          <strong className="text-ink">What we access.</strong> If you choose “Continue with Google”, Google shares only
+          your basic profile with Resume Room, through the <code>openid</code>, <code>email</code>, and <code>profile</code>{" "}
+          permissions: your Google account ID, your name, your email address, and whether Google has verified that
+          address. Google may also include your profile picture, which we don’t store. We don’t request or receive access
+          to Gmail, Google Drive, Contacts, Calendar, or any other Google data, and we never receive your Google password.
+        </p>
+        <p><strong className="text-ink">How we use it.</strong> We use this information only to sign you in and run your account:</p>
+        <ul className="list-disc space-y-2 pl-5">
+          <li>your Google account ID recognizes you when you sign in again;</li>
+          <li>your verified email address connects Google sign-in to an existing Resume Room account with the same address, and stops a second, separate account being made with a password on it;</li>
+          <li>your name and email address fill in your Resume Room profile when you first sign in. You can change them in your profile; they appear on the resumes and cover letters you create.</li>
+        </ul>
+        <p>
+          <strong className="text-ink">Storage and protection.</strong> We store this information with your account in our
+          database, hosted by Convex, protected by encrypted connections and by checks that let each account reach only its
+          own data.
+        </p>
+        <p>
+          <strong className="text-ink">Sharing.</strong> We don’t sell information from your Google account, use it for
+          advertising, or transfer it to data brokers or anyone else, except as needed to provide features you use: when you
+          ask AI to write a cover letter, the name on your profile is sent to Anthropic with the request (see{" "}
+          <a href="#ai" className={policyLinkClass}>When you use AI</a>). We may also disclose it when the law requires.
+        </p>
+        <p>
+          <strong className="text-ink">No AI training.</strong> We don’t use information from your Google account to
+          develop, improve, or train artificial intelligence or machine learning models, and our AI providers don’t use it
+          to train theirs. Resume Room’s AI works only with text and never creates or edits images: we never use Google APIs or
+          information from your Google account to create AI-generated intimate imagery of anyone (non-consensual
+          intimate imagery, or NCII).
+        </p>
+        <p>
+          <strong className="text-ink">Retention and deletion.</strong> We keep this information while your account is
+          open. To delete it, <a href="#contact" className={policyLinkClass}>ask us to close your account</a>: we delete
+          your account, including the information from Google, within 30 days of confirming the request, apart from copies
+          in backups, which are overwritten soon after. You can also remove Resume Room’s access at any time at{" "}
+          <a href="https://myaccount.google.com/connections" className={policyLinkClass}>myaccount.google.com/connections</a>;
+          that stops future sign-ins with Google but doesn’t delete what we already hold.
+        </p>
+        <p>
+          Resume Room’s use and transfer of information received from Google APIs adheres to the{" "}
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" className={policyLinkClass}>
+            Google API Services User Data Policy
+          </a>
+          , including the Limited Use requirements.
+        </p>
       </>
     ),
   },
@@ -93,7 +147,7 @@ const sections: PolicySection[] = [
     title: "Your choices and data retention",
     content: (
       <>
-        <p>You can edit your profile, update your library, and download your resumes and cover letters at any time. In <Link href="/account" className={policyLinkClass}>Account</Link>, you can delete your library and resumes; your account and profile stay when you use that option. To close your account and delete your personal information, <a href="#contact" className={policyLinkClass}>contact us</a>.</p>
+        <p>You can edit your profile, update your library, and download your resumes and cover letters at any time. In <Link href="/account" className={policyLinkClass}>Account</Link>, you can delete your library and resumes; your account and profile stay when you use that option. To close your account and delete your personal information, <a href="#contact" className={policyLinkClass}>contact us</a>; we do it within 30 days of confirming the request.</p>
         <p>You can ask to see the personal information we hold about you, ask us to correct it, or withdraw your consent to how we use it. Withdrawing consent may mean we can no longer provide some or all of the service. We may need to confirm the request is yours, and we’ll respond within the time the law allows (in Alberta, generally 45 days).</p>
         <p>We keep information while your account is open and afterwards only as long as needed to handle billing, resolve disputes, keep the service secure, and meet legal and tax obligations. Deleted information may remain in backups for a limited time before it is overwritten.</p>
         <p>If you’re not satisfied with how we handle a privacy concern, you can contact the Office of the Information and Privacy Commissioner of Alberta.</p>
