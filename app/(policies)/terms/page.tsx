@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMeta } from "@/lib/metadata";
 import { LICENSE_URL, PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } from "@/components/policy-links";
 import { PolicyContact, PolicyDocument, operatorName, type PolicySection } from "../policy-document";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: "Terms of Service",
   description: "The terms for using Resume Room, including your content, AI features, and purchases.",
-};
+  path: TERMS_PATH,
+});
 
 const contact = <a href="#contact" className={policyLinkClass}>contact us</a>;
 
