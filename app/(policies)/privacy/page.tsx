@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMeta } from "@/lib/metadata";
 import { PRIVACY_PATH, policyLinkClass } from "@/components/policy-links";
 import { PolicyContact, PolicyDocument, operatorName, type PolicySection } from "../policy-document";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: "Privacy Policy",
   description: "How Resume Room handles your account, resume content, AI requests, and billing information.",
-};
+  path: PRIVACY_PATH,
+});
 
 const sections: PolicySection[] = [
   {

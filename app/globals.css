@@ -395,7 +395,7 @@ textarea.field {
   --gap: 8pt;
   --lead: 1.32;
 }
-.sheet h1 {
+.sheet .s-name {
   font-size: calc(21pt * var(--k-font));
   line-height: 1.1;
   font-weight: 600;
@@ -404,12 +404,12 @@ textarea.field {
 .sheet[data-template="classic"] header {
   text-align: center;
 }
-.sheet[data-template="modern"] h1 {
+.sheet[data-template="modern"] .s-name {
   font-size: calc(22pt * var(--k-font));
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.sheet[data-template="compact"] h1 {
+.sheet[data-template="compact"] .s-name {
   font-size: calc(17pt * var(--k-font));
   font-weight: 700;
 }

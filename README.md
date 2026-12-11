@@ -16,6 +16,21 @@ Use `.env.local` for local development and the frontend host's environment setti
 after changes. The terms are governed by Alberta law. After changing either page, update the date in
 `app/(policies)/policy-document.tsx`.
 
+## Public site and search
+
+The signed-out pages live in `app/(site)`: the home page, `/templates`, `/cover-letters`, `/import` and `/pricing`.
+`lib/site.ts` lists them once, and the sitemap, `robots.txt`, the footer and canonical URLs all read from
+it, so add a new public page there. Each page sets its metadata with `pageMeta()` from `lib/metadata.ts`.
+
+- `NEXT_PUBLIC_SITE_URL`: the site's address, like `https://resumeroom.app`, with no trailing slash. Canonical
+  URLs, the sitemap and link-preview images are built on it. A production build stops without it (on Vercel the
+  production domain is used if it's unset); development falls back to `http://localhost:3000`. Use the same
+  address as Convex's `SITE_URL`.
+
+Link previews are drawn by `lib/og.tsx`, in Mona Sans read from `assets/fonts`. Each page's preview is served at
+`/og/<page>`, with its title in `OG_TITLES`. The pages describe how the product works, so when a feature changes,
+check `app/(site)` for claims about it.
+
 ## License
 
 The code is under the [Functional Source License, Version 1.1, MIT Future License](LICENSE.md) (`FSL-1.1-MIT`).
@@ -32,8 +47,9 @@ In plain words:
 
 Copyright 2026 Nathan Campbell. Contributions are accepted under the same license.
 
-Not covered by that license: the fonts in `public/fonts` (IBM Plex Sans and Source Serif 4) are under the SIL Open
-Font License 1.1, with their licenses next to them; the npm packages keep their own licenses.
+Not covered by that license: the fonts in `public/fonts` (IBM Plex Sans and Source Serif 4) and `assets/fonts`
+(Mona Sans) are under the SIL Open Font License 1.1, with their licenses next to them; the npm packages keep their
+own licenses.
 
 ## Backend setup
 

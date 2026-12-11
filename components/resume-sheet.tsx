@@ -63,7 +63,8 @@ export function ResumeSheet({
 function SheetHeader({ name, contact }: { name: string; contact: string[] }) {
   return (
     <header>
-      <h1>{name || "Your name"}</h1>
+      {/* Not a heading: the sheet is a preview inside a page that has its own. */}
+      <p className="s-name">{name || "Your name"}</p>
       {contact.length > 0 && (
         <p className="s-contact">
           {contact.map((c, i) => (

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Mona_Sans } from "next/font/google";
 import { Suspense } from "react";
 import { ConvexAuthServerProvider } from "@/lib/convexAuth";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const mona = Mona_Sans({
@@ -11,9 +12,14 @@ const mona = Mona_Sans({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Resume Room", template: "%s | Resume Room" },
-  description: "Keep everything you've done in one place. Pick the best of it for each job and download a resume PDF.",
-  // The preview image is app/opengraph-image.jpg; this shows it large on X as well.
+  // Canonical URLs, the sitemap and preview images are absolute URLs on this address.
+  metadataBase: new URL(SITE_URL),
+  title: { default: SITE_NAME, template: `%s | ${SITE_NAME}` },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  // Each page sets its own title and canonical URL; these fill in the rest of a link preview.
+  openGraph: { type: "website", siteName: SITE_NAME, locale: "en_CA" },
+  // The preview image is app/opengraph-image.tsx; this shows it large on X as well.
   twitter: { card: "summary_large_image" },
 };
 
