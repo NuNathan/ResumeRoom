@@ -5,6 +5,7 @@ import { LICENSE_URL, PRIVACY_PATH, SOURCE_URL, TERMS_PATH, policyLinkClass } fr
 import { CURRENCY, PACKS } from "@/convex/packs";
 import { operatorName } from "./(policies)/policy-document";
 import { HomeDemo } from "./home-demo";
+import { GoogleShares, StepDownload, StepLibrary, StepPick, WordForWord } from "./home-visuals";
 
 // The public home page. Signed-in people never see it: the proxy sends them to their library.
 
@@ -17,14 +18,17 @@ const money = (cents: number) =>
 
 const STEPS = [
   {
+    picture: <StepLibrary />,
     title: "Put everything in your library",
     body: "Add every job, project, skill and degree, with every bullet point you might ever use. Already have a resume? Import the PDF or Word file. It's read in your browser and never uploaded.",
   },
   {
+    picture: <StepPick />,
     title: "Pick what fits the job",
     body: "Highlight what you want on this resume yourself. Or paste the link to the job post: AI reads it, looks up the company and highlights your best matches, and you change whatever you like.",
   },
   {
+    picture: <StepDownload />,
     title: "Download the PDF",
     body: "Choose Classic, Modern or Compact, on US Letter or A4, and set a page limit. Nothing gets split across two pages. Add a cover letter in the same style.",
   },
@@ -33,17 +37,21 @@ const STEPS = [
 export default function Home() {
   return (
     <div className="min-h-dvh bg-desk">
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-10">
-        <Link href="/" aria-label="Resume Room home" className="rounded-sm">
-          <Logo />
-        </Link>
-        <nav aria-label="Account" className="flex items-center gap-1 sm:gap-2">
-          <ButtonLink href="/sign-in" variant="ghost">Sign in</ButtonLink>
-          {/* Phones have the big button right below; the header has no room for both. */}
-          <span className="hidden sm:block">
-            <ButtonLink href="/create-account" variant="primary">Create account</ButtonLink>
-          </span>
-        </nav>
+      {/* The only sign-in and create-account buttons at the top: the header stays on screen as the page scrolls. */}
+      <header className="sticky top-0 z-20 border-b border-rule bg-desk/90 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3 sm:px-8 sm:py-4 lg:px-10">
+          <Link href="/" aria-label="Resume Room home" className="rounded-sm">
+            <Logo />
+          </Link>
+          <nav aria-label="Account" className="flex items-center gap-1 sm:gap-2">
+            <ButtonLink href="/sign-in" variant="ghost" className="max-sm:px-3">Sign in</ButtonLink>
+            {/* "Create account" doesn't fit beside the logo on narrow phones. */}
+            <ButtonLink href="/create-account" variant="primary" className="max-sm:px-3">
+              <span className="sm:hidden">Sign up</span>
+              <span className="max-sm:hidden">Create account</span>
+            </ButtonLink>
+          </nav>
+        </div>
       </header>
 
       <main>
@@ -58,10 +66,6 @@ export default function Home() {
                 Resume Room keeps every job, project and skill you&apos;ve had in one library. For each application,
                 pick what fits, or let AI pick from the job post, then download a resume and cover letter as PDFs.
               </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3 lg:mt-6">
-                <ButtonLink href="/create-account" variant="primary" size="lg">Create a free account</ButtonLink>
-                <ButtonLink href="/sign-in" size="lg">Sign in</ButtonLink>
-              </div>
             </div>
           </div>
 
@@ -74,12 +78,15 @@ export default function Home() {
         <section aria-labelledby="how-title" className="border-t border-rule">
           <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
             <h2 id="how-title" className="display-semi text-4xl">How it works</h2>
-            <ol className="mt-10 grid gap-10 md:grid-cols-3 md:gap-8">
+            <ol className="mt-10 grid gap-14 md:grid-cols-3 md:gap-8">
               {STEPS.map((s, i) => (
-                <li key={s.title} className="border-t-2 border-ink pt-4">
-                  <p className="display text-5xl text-pen" aria-hidden="true">{i + 1}</p>
-                  <h3 className="mt-3 text-xl font-semibold">{s.title}</h3>
-                  <p className="mt-2 max-w-[44ch] text-ink-2">{s.body}</p>
+                <li key={s.title}>
+                  <div className="max-w-[24rem]">{s.picture}</div>
+                  <div className="mt-8 border-t-2 border-ink pt-4">
+                    <p className="display text-5xl text-pen" aria-hidden="true">{i + 1}</p>
+                    <h3 className="mt-3 text-xl font-semibold">{s.title}</h3>
+                    <p className="mt-2 max-w-[44ch] text-ink-2">{s.body}</p>
+                  </div>
                 </li>
               ))}
             </ol>
@@ -106,6 +113,9 @@ export default function Home() {
                 never creates or edits images, and Resume Room never uses Google APIs or Google user data to create
                 AI-generated intimate imagery of anyone (non-consensual intimate imagery, or NCII).
               </p>
+            </div>
+            <div className="mt-4 lg:col-span-2 lg:mt-0">
+              <WordForWord />
             </div>
           </div>
         </section>
@@ -155,7 +165,12 @@ export default function Home() {
         {/* What's kept, and why: also what Google asks a sign-in page to say. */}
         <section aria-labelledby="data-title">
           <div className="mx-auto grid max-w-6xl gap-8 px-5 py-16 sm:px-8 sm:py-20 lg:grid-cols-2 lg:gap-16 lg:px-10">
-            <h2 id="data-title" className="display-semi text-4xl">What we keep, and why</h2>
+            <div>
+              <h2 id="data-title" className="display-semi text-4xl">What we keep, and why</h2>
+              <div className="mt-8">
+                <GoogleShares />
+              </div>
+            </div>
             <div className="space-y-4 text-ink-2">
               <p>
                 Your library, resumes and cover letters are stored with your account so you can come back to them. You

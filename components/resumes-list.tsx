@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Copy, Download, FileText, MoreHorizontal, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { Copy, Download, FileText, MoreHorizontal, Pin, PinOff, Plus, Search, Trash2, X } from "lucide-react";
 import { compose } from "@/lib/compose";
 import { downloadLetterPdf, downloadResumePdf, pdfFilename } from "@/lib/download";
 import { composeLetter } from "@/lib/letter";
 import { plural, relativeTime } from "@/lib/format";
+import { resumeMatches } from "@/lib/search";
 import { deleteResume, duplicateResume, errorMessage, setDefaultResume } from "@/lib/store";
 import type { Resume } from "@/lib/types";
 import { useApp } from "./app-shell";
@@ -17,7 +18,10 @@ import { Button, IconButton, Menu, toast } from "./ui";
 export function ResumesList() {
   const state = useApp();
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const resumes = state.resumes;
+  const searching = query.trim() !== "";
+  const shown = searching ? resumes.filter((r) => resumeMatches(r, query)) : resumes;
 
   return (
     <div className="mx-auto max-w-[90rem] px-4 pt-8 pb-24 sm:px-6 lg:pt-12">
@@ -55,20 +59,55 @@ export function ResumesList() {
           </div>
         </div>
       ) : (
-        <ul className="mt-10 grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-6 gap-y-10">
-          {resumes.map((r) => (
-            <ResumeTile key={r.id} resume={r} />
-          ))}
-          <li>
-            <button
-              onClick={() => setOpen(true)}
-              className="flex aspect-[8.5/11] w-full flex-col items-center justify-center gap-2 rounded-paper border-2 border-dashed border-rule-strong text-ink-2 transition-colors hover:border-ink-3 hover:bg-sheet/50 hover:text-ink"
-            >
-              <Plus className="size-6" aria-hidden="true" />
-              <span className="font-semibold">New resume</span>
-            </button>
-          </li>
-        </ul>
+        <>
+          <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="relative w-full max-w-md">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+              <label htmlFor="resume-search" className="sr-only">
+                Search your resumes
+              </label>
+              <input
+                id="resume-search"
+                type="search"
+                className="field pl-9"
+                placeholder="Search by job title or company"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {searching && shown.length > 0 && (
+              <p className="text-sm text-ink-2" aria-live="polite">
+                {shown.length} of {plural(resumes.length, "resume")}
+              </p>
+            )}
+          </div>
+          {shown.length === 0 ? (
+            <div className="mt-8 rounded-paper border-2 border-dashed border-rule-strong px-6 py-16 text-center" aria-live="polite">
+              <p className="font-semibold">No resumes match “{query.trim()}”</p>
+              <p className="mt-1 text-sm text-ink-2">Try a different job title or company.</p>
+              <Button size="sm" className="mt-4" onClick={() => setQuery("")}>
+                <X className="size-4" /> Clear search
+              </Button>
+            </div>
+          ) : (
+            <ul className="mt-8 grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-6 gap-y-10">
+              {shown.map((r) => (
+                <ResumeTile key={r.id} resume={r} />
+              ))}
+              {!searching && (
+                <li>
+                  <button
+                    onClick={() => setOpen(true)}
+                    className="flex aspect-[8.5/11] w-full flex-col items-center justify-center gap-2 rounded-paper border-2 border-dashed border-rule-strong text-ink-2 transition-colors hover:border-ink-3 hover:bg-sheet/50 hover:text-ink"
+                  >
+                    <Plus className="size-6" aria-hidden="true" />
+                    <span className="font-semibold">New resume</span>
+                  </button>
+                </li>
+              )}
+            </ul>
+          )}
+        </>
       )}
 
       <NewResumeDialog open={open} onClose={() => setOpen(false)} />
