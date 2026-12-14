@@ -68,7 +68,7 @@ export function SiteFooter() {
       </div>
       <p className="mt-6 border-t border-rule pt-6">
         © 2026 {operatorName}. The source code is available under the{" "}
-        <a href={LICENSE_URL} className="underline decoration-ink-3/50 underline-offset-4 hover:text-ink">FSL-1.1-MIT license</a>.
+        <a href={LICENSE_URL} className="underline decoration-ink-3/50 underline-offset-4 hover:text-ink">MIT License</a>.
       </p>
     </footer>
   );

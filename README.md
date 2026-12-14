@@ -33,17 +33,11 @@ check `app/(site)` for claims about it.
 
 ## License
 
-The code is under the [Functional Source License, Version 1.1, MIT Future License](LICENSE.md) (`FSL-1.1-MIT`).
-In plain words:
+The code is under the [MIT License](LICENSE.md): you can use, copy, change, share and sell it, commercially or not,
+as long as you keep the copyright and license notice.
 
-- **You can** use, copy, change and share it for anything except a competing commercial product: run it yourself,
-  learn from it, use it at work, build something different on it, or help a client set it up.
-- **You can't** offer it, or something substantially like it, as a paid or otherwise commercial service that
-  competes with Resume Room.
-- **Two years after** each version is published, that version is also available under the plain MIT license, with
-  no restriction at all.
-- **The name and logo aren't licensed.** "Resume Room" and its logo identify this project; a copy or fork must use
-  its own name.
+The name and logo aren't licensed. "Resume Room" and its logo identify this project; a copy or fork must use its own
+name.
 
 Copyright 2026 Nathan Campbell. Contributions are accepted under the same license.
 

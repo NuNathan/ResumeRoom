@@ -143,10 +143,9 @@ const sections: PolicySection[] = [
       <>
         <p>
           Resume Room’s source code is public on <a href={SOURCE_URL} className={policyLinkClass}>GitHub</a> under the{" "}
-          <a href={LICENSE_URL} className={policyLinkClass}>Functional Source License (FSL-1.1-MIT)</a>. That license, not
-          these terms, governs what you may do with the code: you may use, change, and share it for any purpose except
-          offering a competing commercial product, and each version becomes available under the MIT license two years after
-          it is published.
+          <a href={LICENSE_URL} className={policyLinkClass}>MIT License</a>. That license, not
+          these terms, governs what you may do with the code: you may use, change, share, and sell it for any purpose, as
+          long as you keep the copyright and license notice.
         </p>
         <p>These terms govern your use of the Resume Room service on this website. The code license doesn’t cover your content or anyone else’s, and it gives no right to use the Resume Room name or logo, which identify our service. A copy or fork of the code must use its own name.</p>
       </>

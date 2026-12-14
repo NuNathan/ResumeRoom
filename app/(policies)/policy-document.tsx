@@ -9,7 +9,7 @@ const policies = [
   { href: TERMS_PATH, title: "Terms of Service" },
 ] as const;
 
-const updated = { date: "2026-12-10", label: "December 10, 2026" };
+const updated = { date: "2026-12-14", label: "December 14, 2026" };
 
 export type PolicySection = { id: string; title: string; content: ReactNode };
 
@@ -113,7 +113,7 @@ export function PolicyDocument({
         </article>
         <footer className="mt-6 px-2 text-center text-sm text-ink-2">
           © 2026 {operatorName}. Resume Room’s <a href={SOURCE_URL} className={policyLinkClass}>source code</a> is available under the{" "}
-          <a href={LICENSE_URL} className={policyLinkClass}>FSL-1.1-MIT license</a>.
+          <a href={LICENSE_URL} className={policyLinkClass}>MIT License</a>.
         </footer>
       </main>
     </div>
